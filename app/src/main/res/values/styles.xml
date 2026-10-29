@@ -1,0 +1,4 @@
+<!-- values 目录保存 Android 主题、字符串、颜色和尺寸等 XML 值资源；此处定义 Manifest 使用的应用主题。 -->
+<resources>
+    <style name="Theme.VitiligoV1" parent="android:style/Theme.Material.Light.NoActionBar" />
+</resources>

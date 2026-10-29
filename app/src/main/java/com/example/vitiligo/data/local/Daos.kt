@@ -1,0 +1,37 @@
+/**
+ * Room DAO 查询边界。写操作使用挂起函数避免阻塞主线程；列表使用 Flow，Room 表变化后会自动通知订阅者。
+ * 所有列表按更新时间或采集时间倒序排列，界面可以直接展示最新记录。
+ */
+package com.example.vitiligo.data.local
+
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+
+/** 患者数据的新增/替换、单条读取和最近更新列表。 */
+@Dao interface PatientDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: PatientEntity)
+    @Query("SELECT * FROM patients WHERE id = :id") suspend fun get(id: String): PatientEntity?
+    @Query("SELECT * FROM patients ORDER BY updatedAt DESC") fun observeAll(): Flow<List<PatientEntity>>
+}
+
+/** 病灶数据按所属患者隔离查询。 */
+@Dao interface LesionDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: LesionEntity)
+    @Query("SELECT * FROM lesions WHERE id = :id") suspend fun get(id: String): LesionEntity?
+    @Query("SELECT * FROM lesions WHERE patientId = :patientId ORDER BY updatedAt DESC") fun observeForPatient(patientId: String): Flow<List<LesionEntity>>
+}
+
+/** 采集历史按病灶查询，最新拍摄排在首位。 */
+@Dao interface CaptureDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: CaptureEntity)
+    @Query("SELECT * FROM captures WHERE id = :id") suspend fun get(id: String): CaptureEntity?
+    @Query("SELECT * FROM captures WHERE lesionId = :lesionId ORDER BY capturedAt DESC") fun observeForLesion(lesionId: String): Flow<List<CaptureEntity>>
+}
+
+/** 上传任务队列；标记失败会递增重试次数，标记成功则清除错误文本。 */
+@Dao interface UploadTaskDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: UploadTaskEntity)
+    @Query("SELECT * FROM upload_tasks WHERE status IN ('PENDING', 'FAILED') ORDER BY id") fun observePending(): Flow<List<UploadTaskEntity>>
+    @Query("UPDATE upload_tasks SET status = 'FAILED', attempts = attempts + 1, lastError = :error WHERE id = :id") suspend fun markFailed(id: String, error: String)
+    @Query("UPDATE upload_tasks SET status = 'SYNCED', lastError = NULL WHERE id = :id") suspend fun markUploaded(id: String)
+}

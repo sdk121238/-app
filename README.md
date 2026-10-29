@@ -1,0 +1,30 @@
+# 白癜风数字化采集平台 V1
+
+原生 Android Kotlin 的离线优先 V1：手机 + 标定贴 + App。
+
+当前包含患者/病灶管理、CameraX 拍照、应用私有目录保存、标定贴基础校验、2D 面积与 Lab 颜色分析接口、历史数据模型和待上传队列。V1 不依赖网络，也不实现 Wood 光源、3D 或多光谱。
+
+## 打开与构建
+
+使用 Android Studio 打开项目根目录，等待 Gradle 同步后运行 `app`。需要 Android SDK 35、JDK 17 和网络可用的 Gradle 依赖缓存。
+
+命令行验证：
+
+```text
+gradlew.bat test
+gradlew.bat assembleDebug
+```
+
+真实后端接入时实现 `UploadDataSource`，保留 Room 和离线队列即可。
+
+## 项目目录说明
+
+每个可维护目录都放有一份中文 `README.md`，说明目录目的、子目录和文件职责。可以从以下目录索引开始：
+
+- [`app/`](app/README.md)：Android 应用模块及其源码、资源、测试。
+- [`docs/`](docs/README.md)：设计文档、实施计划和数据格式说明。
+- [`gradle/`](gradle/README.md)：Gradle Wrapper 文件。
+- [`.superpowers/`](.superpowers/README.md)：实施过程记录。
+- [完整目录索引](docs/project-directory-guide.md)：汇总各级目录用途、源码职责和项目入口。
+
+`build/`、`.gradle/`、`.kotlin/` 和 `.idea/` 是构建产物、缓存或 IDE 状态目录，内容可能自动生成或被工具覆盖，因此不在其中放置目录说明。

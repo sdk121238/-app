@@ -1,0 +1,9 @@
+# data/repository：Repository 本地实现
+
+本目录将 `domain/repository` 声明的存取接口接到 Room DAO。它把数据库 Entity 转换为领域对象，并把保存、列表观察等操作委托给 DAO。
+
+## 文件
+
+- `RoomRepositories.kt`：患者、病灶、采集记录和上传队列 Repository 的 Room 实现。
+
+这里适合实现数据源组合、映射和持久化策略，不适合放 Compose 状态或纯图像算法。需要真实网络后端时，可增加网络数据源并由 Repository 协调本地缓存与远端同步。

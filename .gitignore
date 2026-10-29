@@ -1,0 +1,48 @@
+# Built application files
+*.apk
+*.aar
+*.ap_
+*.aab
+
+# Files for the ART/Dalvik VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated files
+bin/
+gen/
+out/
+release/
+
+# Gradle files
+.gradle/
+build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Android Studio
+*.iml
+.idea/
+.DS_Store
+captures/
+.externalNativeBuild
+.cxx/
+
+# Log files
+*.log
+
+# Android Profiling
+*.hprof
+
+# Keystore files (重要！不要上传密钥)
+*.jks
+*.keystore
+
+# Google Services (如果包含敏感信息可以忽略)
+# google-services.json
+
+# Optional: 如果使用 NDK
+obj/

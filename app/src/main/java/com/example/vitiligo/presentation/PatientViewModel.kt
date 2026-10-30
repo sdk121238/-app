@@ -9,17 +9,38 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
 class PatientViewModel(private val repository: PatientRepository) : ViewModel() {
     val patients: StateFlow<List<Patient>> = repository.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 忽略空白姓名，生成本地唯一 ID 与创建时间后通过 Repository 持久化。 */
-    fun addPatient(name: String) {
-        if (name.isBlank()) return
+    private val creationState = MutableStateFlow(CreationUiState())
+    val creation = creationState.asStateFlow()
+    private var pendingPatient: Patient? = null
+
+    /** 保留旧接口；创建工作属于 ViewModel，而非可能在旋转时销毁的 Composable。 */
+    fun addPatient(name: String) = createPatient(name)
+
+    fun createPatient(name: String) {
+        if (name.isBlank() || creationState.value.saving) return
+        val patient = pendingPatient?.copy(name = name.trim())
+            ?: Patient(UUID.randomUUID().toString(), name.trim(), createdAt = System.currentTimeMillis())
+        pendingPatient = patient
+        creationState.value = CreationUiState(saving = true)
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            repository.save(Patient(UUID.randomUUID().toString(), name.trim(), createdAt = now))
+            try {
+                repository.save(patient)
+                pendingPatient = null
+                creationState.value = CreationUiState(completedId = patient.id)
+            } catch (error: CancellationException) { throw error
+            } catch (error: Exception) { creationState.value = CreationUiState(error = "创建失败：${error.message ?: "请重试"}") }
         }
+    }
+
+    fun clearCreationFeedback() {
+        if (!creationState.value.saving) creationState.value = CreationUiState()
     }
 }

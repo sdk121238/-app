@@ -23,12 +23,14 @@ class VitiligoApplication : Application() {
 
     val database by lazy {
         Room.databaseBuilder(this, VitiligoDatabase::class.java, "vitiligo-v1.db")
-            .addMigrations(VitiligoDatabase.MIGRATION_1_2)
+            .addMigrations(VitiligoDatabase.MIGRATION_1_2, VitiligoDatabase.MIGRATION_2_3)
             .build()
     }
     val patients by lazy { RoomPatientRepository(database.patients()) }
     val lesions by lazy { RoomLesionRepository(database.lesions()) }
     val captures by lazy { RoomCaptureRepository(database.captures()) }
     val uploads by lazy { RoomUploadQueueRepository(database.uploads()) }
+    /** 替换具体算法只需修改装配，不让各页面直接创建算法实例。 */
+    val algorithms by lazy { com.example.vitiligo.algorithms.AlgorithmModules() }
     val patientDeletion by lazy { PatientDeletionService(database, java.io.File(filesDir, "captures")) }
 }

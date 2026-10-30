@@ -62,6 +62,18 @@ data class AnalysisResult(
     val failureReason: String? = null,
 )
 
+/** 原图像素坐标；轮廓允许落在图像边界（包含宽、高端点）。 */
+data class ImagePoint(val x: Float, val y: Float)
+
+/** 原图上的病灶轮廓及生成来源；空点集表示已清除的轮廓。 */
+data class LesionAnnotation(
+    val points: List<ImagePoint>,
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val segmentationVersion: String? = null,
+    val edited: Boolean = false,
+)
+
 /** 采集主记录：引用病灶和原图路径，并保存当时标定、分析及同步状态。 */
 data class CaptureRecord(
     val id: String,
@@ -73,6 +85,7 @@ data class CaptureRecord(
     val deviceModel: String,
     val syncStatus: SyncStatus = SyncStatus.PENDING,
     val version: Int = 1,
+    val annotation: LesionAnnotation? = null,
 )
 
 /** 本地上传队列项；attempts 和 lastError 为未来重试与错误展示预留。 */

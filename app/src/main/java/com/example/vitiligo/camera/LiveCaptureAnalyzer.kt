@@ -69,6 +69,8 @@ data class LiveCaptureThresholds(
  * 输入仅读取 Y 平面，按行步长、像素步长与 cropRect 还原有效灰度图；所有 OpenCV Mat 在 finally 释放，
  * ImageProxy 也在最外层 finally 归还，避免相机帧缓冲被占满。报告仅为采集工程提示，不是临床判读。
  */
+// 显式接受 CameraX 的实验坐标变换 API；算法与原有预览坐标转换行为保持一致。
+@androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
 class LiveCaptureAnalyzer(
     private val thresholds: LiveCaptureThresholds = LiveCaptureThresholds(),
     private val onReport: (LiveFrameReport, OutputTransform?) -> Unit,

@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 本应用只请求拍摄所需的相机权限；患者资料和照片保存在应用私有目录。 -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 内置摄像头是可选设备；无内置镜头时仍可使用外接 Orbbec 或浏览本地病例。 -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <!-- USB Host 仅用于连接可选的 Orbbec 深度相机；不具备 USB Host 的手机仍可正常使用 CameraX。 -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
@@ -8,6 +11,7 @@
         android:name=".VitiligoApplication"
         android:allowBackup="false"
         android:label="白癜风随访"
+        android:icon="@drawable/ic_app"
         android:supportsRtl="true"
         android:theme="@style/Theme.VitiligoV1">
         <!-- 唯一 Activity 承载 Compose 导航；LAUNCHER 声明使其成为应用启动入口。 -->

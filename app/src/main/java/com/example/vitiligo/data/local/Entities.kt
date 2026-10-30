@@ -42,6 +42,7 @@ data class CaptureEntity(
     val calibrationColorReferences: String? = null,
     val calibrationSwatchRgb: String? = null,
     val calibrationColorCorrection: String? = null,
+    val annotation: String? = null,
 )
 
 @Entity(tableName = "upload_tasks")
@@ -70,6 +71,7 @@ fun CaptureRecord.toEntity() = CaptureEntity(
     calibration?.colorReference?.joinToString(";") { "${it.l},${it.a},${it.b}" },
     calibration?.swatchRgb?.joinToString(";") { "${it.r},${it.g},${it.b}" },
     calibration?.colorCorrection?.let { "${it.redScale},${it.redOffset},${it.greenScale},${it.greenOffset},${it.blueScale},${it.blueOffset}" },
+    annotation?.toStoredAnnotation(),
 )
 
 /** 重建领域采集对象；根据 nullable 字段判断旧记录是否包含分析，并容错解析可选颜色元数据。 */
@@ -86,8 +88,54 @@ fun CaptureEntity.toDomain() = CaptureRecord(
     if (analysisValid == null && areaMm2 == null && analysisFailureReason == null) null else AnalysisResult(
         areaMm2, if (labL != null && labA != null && labB != null) LabColor(labL, labA, labB) else null,
         colorDifference, algorithmVersion ?: "v1-basic", analysisValid ?: false, analysisFailureReason,
-    ), deviceModel, SyncStatus.valueOf(syncStatus), version,
+    ), deviceModel, SyncStatus.valueOf(syncStatus), version, annotation.toAnnotation(),
 )
+
+/**
+ * v1|宽|高|编辑标记(0/1)|算法版本|x,y;x,y。
+ * 算法版本按 UTF-16 码元编码为四位十六进制，避免分隔符、换行及任意 Unicode 字符冲突；
+ * 单独的 - 表示 null，空字段表示空串。浮点数字符串与区域设置无关，可无损往返。
+ */
+private fun LesionAnnotation.toStoredAnnotation(): String? {
+    if (!isValidAnnotation()) return null
+    val algorithm = segmentationVersion?.map { it.code.toString(16).padStart(4, '0') }?.joinToString("") ?: "-"
+    val coordinates = points.joinToString(";") { "${it.x},${it.y}" }
+    return "v1|$imageWidth|$imageHeight|${if (edited) 1 else 0}|$algorithm|$coordinates"
+}
+
+/** 整体校验而非跳过坏点，避免损坏的轮廓被当成另一条有效轮廓用于面积分析。 */
+private fun String?.toAnnotation(): LesionAnnotation? {
+    if (this == null) return null
+    val fields = split('|')
+    if (fields.size != 6 || fields[0] != "v1") return null
+    val width = fields[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val height = fields[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val edited = when (fields[3]) {
+        "0" -> false
+        "1" -> true
+        else -> return null
+    }
+    val algorithm = if (fields[4] == "-") null else {
+        val encoded = fields[4]
+        if (encoded.length % 4 != 0 || encoded.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return null
+        encoded.chunked(4).map { it.toInt(16).toChar() }.joinToString("")
+    }
+    val points = if (fields[5].isEmpty()) emptyList() else fields[5].split(';').map { point ->
+        val coordinates = point.split(',')
+        if (coordinates.size != 2) return null
+        val x = coordinates[0].toFloatOrNull() ?: return null
+        val y = coordinates[1].toFloatOrNull() ?: return null
+        ImagePoint(x, y)
+    }
+    return LesionAnnotation(points, width, height, algorithm, edited).takeIf { it.isValidAnnotation() }
+}
+
+/** 转为 Double 比较以避免较大整数尺寸转 Float 后舍入，误接收越界点。 */
+private fun LesionAnnotation.isValidAnnotation(): Boolean = imageWidth > 0 && imageHeight > 0 && points.all {
+    it.x.isFinite() && it.y.isFinite() &&
+        it.x.toDouble() >= 0.0 && it.x.toDouble() <= imageWidth.toDouble() &&
+        it.y.toDouble() >= 0.0 && it.y.toDouble() <= imageHeight.toDouble()
+}
 
 /** 解析 L,a,b 三元组；格式错误的单项忽略，避免一条损坏色块导致整条历史无法读取。 */
 private fun String?.toLabColors(): List<LabColor> = this.orEmpty().split(';').mapNotNull { value ->

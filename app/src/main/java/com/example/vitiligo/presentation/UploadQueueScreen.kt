@@ -4,6 +4,7 @@ package com.example.vitiligo.presentation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import com.example.vitiligo.presentation.components.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,21 +30,19 @@ fun UploadQueueScreen() {
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val vm = viewModel<UploadQueueViewModel>(factory = UploadQueueViewModelFactory(app.uploads))
     val tasks by vm.tasks.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("待上传队列", style = MaterialTheme.typography.headlineMedium)
-        if (tasks.isEmpty()) {
-            Text("当前没有待上传记录")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(tasks, key = { it.id }) { task ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("采集记录：${task.captureId}")
-                            Text("状态：${task.status}")
-                            Text("重试次数：${task.attempts}")
-                            task.lastError?.let { Text("失败原因：$it") }
-                        }
-                    }
+    // 说明、空状态和记录共享一个滚动容器，字体放大后也能看到所有任务。
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item { PageHeading("本地任务", "记录留档 · ${tasks.size} 项待同步") }
+        item { InfoCard("记录已保存在本机", "当前为离线版本，尚未连接后端。待上传任务用于保留后续同步状态，不会在此页面执行网络上传。") }
+        if (tasks.isEmpty()) item { EmptyState("当前没有待同步任务", "完成一次拍照、分析并保存后，将自动创建任务。") }
+        items(tasks, key = { it.id }) { task ->
+            OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusPill(syncLabel(task.status))
+                    Text("采集记录", style = MaterialTheme.typography.titleMedium)
+                    Text(task.captureId, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("重试次数：${task.attempts}", style = MaterialTheme.typography.bodySmall)
+                    task.lastError?.let { Text("失败原因：$it", color = MaterialTheme.colorScheme.error) }
                 }
             }
         }

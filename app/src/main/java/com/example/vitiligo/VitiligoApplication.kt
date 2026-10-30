@@ -30,4 +30,5 @@ class VitiligoApplication : Application() {
     val lesions by lazy { RoomLesionRepository(database.lesions()) }
     val captures by lazy { RoomCaptureRepository(database.captures()) }
     val uploads by lazy { RoomUploadQueueRepository(database.uploads()) }
+    val patientDeletion by lazy { PatientDeletionService(database, java.io.File(filesDir, "captures")) }
 }

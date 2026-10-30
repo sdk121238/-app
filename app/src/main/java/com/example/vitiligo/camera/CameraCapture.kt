@@ -11,6 +11,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -47,6 +49,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import com.example.vitiligo.VitiligoApplication
 import com.example.vitiligo.domain.analysis.BasicCalibrationAnalyzer
@@ -68,7 +72,42 @@ import kotlin.math.hypot
 
 /** 相机预览和原图保存。失败时把可读错误交给上层显示。 */
 @Composable
-fun CameraCaptureScreen(openCvReady: Boolean, onCaptured: (String) -> Unit, onCameraError: (String) -> Unit, onBack: () -> Unit) {
+fun CameraCaptureScreen(openCvReady: Boolean, onCaptured: (String, String) -> Unit, onCameraError: (String) -> Unit, onBack: () -> Unit) {
+    // 必须先选设备再创建相机预览；独立选择页不包含 AndroidView，避免手机预览遮挡选择入口。
+    var source by rememberSaveable { mutableStateOf<CameraSource?>(null) }
+    if (source == null) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("选择采集相机", style = MaterialTheme.typography.headlineSmall)
+            Text("选择设备后才会启动相机。使用外接相机时，请连接设备并允许 USB 访问。")
+            Button(onClick = { source = CameraSource.PHONE_CAMERAX }, modifier = Modifier.fillMaxWidth()) { Text("使用手机相机") }
+            OutlinedButton(onClick = { source = CameraSource.ORBBEC }, modifier = Modifier.fillMaxWidth()) { Text("使用 Orbbec Gemini") }
+            OutlinedButton(onClick = onBack) { Text("返回病灶") }
+        }
+        return
+    }
+    // 系统返回键先退出当前预览并释放设备，再回到选择页；不依赖预览上方按钮可见。
+    BackHandler { source = null }
+    // 切换栏独立占位并绘制在采集内容之上；避开系统状态栏，防止预览启动后覆盖按钮或点击区域。
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Surface(Modifier.fillMaxWidth().zIndex(1f), color = MaterialTheme.colorScheme.surface) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(source == CameraSource.PHONE_CAMERAX, { source = CameraSource.PHONE_CAMERAX }, label = { Text("手机相机") })
+                FilterChip(source == CameraSource.ORBBEC, { source = CameraSource.ORBBEC }, label = { Text("Orbbec Gemini") })
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+            when (source) {
+                CameraSource.PHONE_CAMERAX -> CameraXCaptureScreen(openCvReady, { path -> onCaptured(path, android.os.Build.MODEL) }, onCameraError, onBack)
+                CameraSource.ORBBEC -> OrbbecCaptureScreen(onCaptured, onCameraError, onBack)
+                null -> Unit
+            }
+        }
+    }
+}
+
+/** 保留原 CameraX 采集实现，作为手机相机默认适配路径。 */
+@Composable
+private fun CameraXCaptureScreen(openCvReady: Boolean, onCaptured: (String) -> Unit, onCameraError: (String) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
@@ -103,11 +142,15 @@ fun CameraCaptureScreen(openCvReady: Boolean, onCaptured: (String) -> Unit, onCa
             Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, Modifier.padding(horizontal = 20.dp)) { Text("允许相机权限") }
             OutlinedButton(onClick = onBack, Modifier.padding(20.dp)) { Text("返回") }
         } else {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp)) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp).clipToBounds()) {
                 AndroidView(factory = { viewContext ->
                     PreviewView(viewContext).apply {
                         implementationMode = ImplementationMode.COMPATIBLE
                         scaleType = ScaleType.FILL_CENTER
+                        // AndroidView 不会自动裁剪原生视图。限制 TextureView 的变换画面在预览自身范围内。
+                        outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+                        clipToOutline = true
+                        clipChildren = true
                         previewView = this
                         val future = ProcessCameraProvider.getInstance(viewContext)
                         future.addListener({
@@ -172,7 +215,7 @@ fun CameraCaptureScreen(openCvReady: Boolean, onCaptured: (String) -> Unit, onCa
                             }
                         }, mainExecutor)
                     }
-                }, modifier = Modifier.fillMaxSize())
+                }, modifier = Modifier.fillMaxSize().clipToBounds())
                 Canvas(Modifier.fillMaxSize()) {
                     val report = liveReport
                     val corners = report?.targetCorners.orEmpty()
@@ -228,6 +271,54 @@ fun CameraCaptureScreen(openCvReady: Boolean, onCaptured: (String) -> Unit, onCa
     }
 }
 
+/** 外接 Orbbec 使用 SDK 彩色帧作预览和原图来源，拍后仍进入同一个人工复核与 Room 离线保存流程。 */
+@Composable
+private fun OrbbecCaptureScreen(onCaptured: (String, String) -> Unit, onCameraError: (String) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val controller = remember(context) { OrbbecCameraController(context) }
+    val scope = rememberCoroutineScope()
+    val state by controller.state.collectAsState()
+    val bitmap by controller.latestBitmap.collectAsState()
+    var saving by remember { mutableStateOf(false) }
+    var frameClock by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(controller) { while (true) { delay(150); frameClock = android.os.SystemClock.elapsedRealtime() } }
+    val frameFresh = state.frameAtElapsedMs > 0 && frameClock - state.frameAtElapsedMs in 0..1000L
+    LaunchedEffect(controller) { controller.connect() }
+    DisposableEffect(controller) { onDispose { controller.close() } }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(state.message, Modifier.padding(horizontal = 16.dp), color = if (state.error == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
+        state.firmware?.let { Text("设备 ${state.deviceName ?: "Orbbec"} · 固件 $it", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall) }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp).background(Color.Black), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            if (bitmap != null) Image(bitmap!!.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            else Text("连接 Gemini 215，并在 Android USB 授权弹窗中允许访问", color = Color.White, modifier = Modifier.padding(24.dp))
+        }
+        Text("Orbbec 原图会进入同一标定、病灶勾画和本地保存流程。实时质量框与拍摄门控目前由手机 CameraX 提供。", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+        Button(
+            enabled = bitmap != null && frameFresh && state.error == null && !saving,
+            onClick = {
+                val current = bitmap ?: return@Button
+                if (android.os.SystemClock.elapsedRealtime() - state.frameAtElapsedMs !in 0..1000L) return@Button
+                saving = true
+                scope.launch {
+                    val file = File(context.filesDir, "captures/${System.currentTimeMillis()}_orbbec.jpg").apply { parentFile?.mkdirs() }
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching {
+                            file.outputStream().use { check(current.compress(Bitmap.CompressFormat.JPEG, 100, it)) { "JPEG 编码失败" } }
+                            check(file.length() > 0) { "照片文件为空" }
+                            file
+                        }.onFailure { file.delete() }
+                    }
+                    saving = false
+                    saved.onSuccess { onCaptured(it.absolutePath, "Orbbec ${state.deviceName ?: "Gemini"} ${state.firmware.orEmpty()}") }
+                        .onFailure { onCameraError("保存 Orbbec 原图失败：${it.message}") }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        ) { Text(if (saving) "正在保存原图…" else "拍摄并进入分析") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("返回") }
+    }
+}
+
 private const val MAX_LIVE_REPORT_AGE_MS = 900L
 
 /** 将照片交给轮廓编辑器，分析完成后写入 Room 和离线上传队列。 */
@@ -236,6 +327,7 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val scope = rememberCoroutineScope()
     var capturedPath by remember { mutableStateOf<String?>(null) }
+    var capturedDevice by remember { mutableStateOf(android.os.Build.MODEL) }
     var error by remember { mutableStateOf<String?>(null) }
     var resultText by remember { mutableStateOf<String?>(null) }
     when {
@@ -244,13 +336,13 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit) {
             Button(onClick = onBack) { Text("返回病灶") }
         }
         capturedPath == null -> {
-            CameraCaptureScreen(app.openCvReady, { capturedPath = it }, { error = it }, onBack)
+            CameraCaptureScreen(app.openCvReady, { path, device -> capturedPath = path; capturedDevice = device }, { error = it }, onBack)
             error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         }
         else -> CaptureReviewScreen(capturedPath!!, app.openCvReady, onBack, onRetake = { capturedPath = null }) { calibration, analysis, path ->
             // 先持久化采集记录，再创建本地上传任务；保存失败时向用户展示错误，不伪装成功。
             scope.launch {
-                val record = CaptureRecord(UUID.randomUUID().toString(), lesionId, path, System.currentTimeMillis(), calibration, analysis, android.os.Build.MODEL)
+                val record = CaptureRecord(UUID.randomUUID().toString(), lesionId, path, System.currentTimeMillis(), calibration, analysis, capturedDevice)
                 val saved = OfflineCaptureWorkflow(app.captures, app.uploads).saveCapture(record)
                 resultText = if (saved.isSuccess) "已保存原图、标定信息和分析结果，并加入待上传队列\n面积：${analysis.areaMm2} mm²\n综合色差：${analysis.colorDifference}" else "保存失败：${saved.exceptionOrNull()?.message}"
             }

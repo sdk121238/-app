@@ -17,4 +17,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "VitiligoV1"
-include(":app")
+include(":app", ":orbbec-sdk")
+// 直接复用下载的官方 Wrapper JNI 库模块，不把它自带的示例应用或签名工程纳入主工程。
+project(":orbbec-sdk").projectDir = file(".orbbec-android-v2/obsensor_jni")

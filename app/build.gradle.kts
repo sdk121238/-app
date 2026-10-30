@@ -19,6 +19,8 @@ android {
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        // Gemini 215 官方 Android Wrapper 提供 arm64 原生库；只携带该 ABI 避免 APK 额外打包 32 位 SDK。
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildFeatures {
@@ -26,7 +28,13 @@ android {
         buildConfig = true
     }
 
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // OpenCV 与 Orbbec JNI 都携带同名 C++ 运行时；APK 只保留一份 arm64 运行时库。
+        jniLibs.pickFirsts += "lib/arm64-v8a/libc++_shared.so"
+    }
+    // 忽略无用的 32 位扩展和固件升级器资源；当前应用只启用 arm64 彩色采集，不包含升级功能。
+    androidResources { ignoreAssetsPattern += ":!armeabi-v7a:!firmwareupdater" }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -36,6 +44,8 @@ android {
 }
 
 dependencies {
+    // Orbbec 相机是可选设备源；手机 CameraX 路径仍然保留为默认实现。
+    implementation(project(":orbbec-sdk"))
     // Compose UI 与导航。
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.core:core-ktx:1.15.0")

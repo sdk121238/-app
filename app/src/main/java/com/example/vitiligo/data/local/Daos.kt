@@ -12,6 +12,15 @@ import kotlinx.coroutines.flow.Flow
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: PatientEntity)
     @Query("SELECT * FROM patients WHERE id = :id") suspend fun get(id: String): PatientEntity?
     @Query("SELECT * FROM patients ORDER BY updatedAt DESC") fun observeAll(): Flow<List<PatientEntity>>
+    /** 删除流程在同一个 Room 事务中调用以下查询，先清除子表再删除患者。 */
+    @Query("SELECT imagePath FROM captures WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId)")
+    suspend fun imagePathsForPatient(patientId: String): List<String>
+    @Query("DELETE FROM upload_tasks WHERE captureId IN (SELECT id FROM captures WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId))")
+    suspend fun deletePatientTasks(patientId: String)
+    @Query("DELETE FROM captures WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId)")
+    suspend fun deletePatientCaptures(patientId: String)
+    @Query("DELETE FROM lesions WHERE patientId = :patientId") suspend fun deletePatientLesions(patientId: String)
+    @Query("DELETE FROM patients WHERE id = :patientId") suspend fun deletePatient(patientId: String)
 }
 
 /** 病灶数据按所属患者隔离查询。 */

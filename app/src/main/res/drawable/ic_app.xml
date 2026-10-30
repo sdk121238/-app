@@ -1,0 +1,7 @@
+<!-- 原生矢量应用图标：紫色底与白色采集镜头，在桌面上辨识随访应用。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#7154B3" android:pathData="M0,0H108V108H0Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M32,34H42L46,27H62L66,34H76Q82,34 82,40V73Q82,79 76,79H32Q26,79 26,73V40Q26,34 32,34Z" />
+    <path android:fillColor="#7154B3" android:pathData="M54,42A15,15 0,1 0,54 72A15,15 0,1 0,54 42" />
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M46,57L52,63L63,51" />
+</vector>

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>白癜风随访 · UI 改版预览</title>
+<style>
+/* 改版讨论用静态设计稿；示例记录不写入应用数据库，也不代表算法结果。 */
+:root{--purple:#7154b3;--ink:#28233a;--muted:#797285;--pale:#f2edf9;--line:#ebe6f0}
+*{box-sizing:border-box}body{margin:0;background:#efedf3;color:var(--ink);font:15px/1.55 "Microsoft YaHei",sans-serif}header{max-width:1320px;margin:44px auto 28px;padding:0 26px}header small{color:var(--purple);letter-spacing:2px}h1{font-size:30px;margin:8px 0}header p{color:var(--muted);max-width:900px}.screens{display:flex;flex-wrap:wrap;gap:28px;justify-content:center;padding:0 22px 50px}.screen{width:360px;background:#faf9fc;border:7px solid #fff;border-radius:32px;box-shadow:0 16px 45px #34244b12;overflow:hidden;display:flex;flex-direction:column;min-height:755px}.status{display:flex;justify-content:space-between;padding:13px 19px 8px;font-size:12px;font-weight:600}.content{padding:18px;flex:1}.eyebrow{color:var(--muted);font-size:12px}h2{font-size:25px;line-height:1.3;margin:5px 0 20px}h3{font-size:16px;margin:0 0 8px}.head{display:flex;justify-content:space-between;align-items:center}.avatar{width:38px;height:38px;border-radius:50%;background:var(--pale);color:var(--purple);display:grid;place-items:center}.hero{background:var(--purple);color:white;border-radius:22px;padding:22px;margin:20px 0}.hero h3{font-size:22px}.hero p{font-size:13px;opacity:.87;margin-bottom:20px}.cta{display:block;text-align:center;border-radius:13px;padding:12px;background:var(--purple);color:white;font-weight:600}.hero .cta{background:#fff;color:var(--purple)}.metrics{display:flex;gap:10px;margin:18px 0}.metric{background:white;border:1px solid var(--line);border-radius:16px;padding:14px;flex:1}.metric b{display:block;font-size:25px;color:var(--purple)}.metric span{font-size:12px;color:var(--muted)}.section{display:flex;justify-content:space-between;align-items:center;margin:22px 0 12px}.section span{font-size:12px;color:var(--purple)}.card{background:white;border:1px solid var(--line);border-radius:17px;padding:16px;margin-bottom:12px}.row{display:flex;align-items:center;gap:12px}.row .grow{flex:1}.card p{font-size:12px;margin:4px 0;color:var(--muted)}.pill{display:inline-block;font-size:11px;padding:4px 9px;border-radius:20px;background:var(--pale);color:var(--purple)}.nav{display:flex;background:white;border-top:1px solid var(--line);padding:16px 5px 20px;justify-content:space-around;color:var(--muted);font-size:12px}.nav .active{color:var(--purple);font-weight:600}.search{background:white;border:1px solid var(--line);padding:12px;border-radius:13px;color:var(--muted);font-size:13px;margin-bottom:16px}.danger{color:#b34356;font-size:12px}.outline{border:1px solid #cbbce4;color:var(--purple);padding:9px;text-align:center;border-radius:11px;font-size:12px;margin-top:12px}.note{font-size:11px;color:var(--muted);margin:16px 0 0}.chart{width:100%;height:100px;margin-top:12px}.photo{height:130px;border-radius:13px;background:#f0e8e3;display:grid;place-items:center;color:#897b72;font-size:12px}.split{display:flex;gap:12px}.split>div{flex:1;min-width:0}.label{font-size:11px;color:var(--muted);margin:7px 0}.device{background:var(--pale);padding:13px;border-radius:12px;color:var(--purple);font-size:12px}.footer{max-width:1100px;margin:0 auto 45px;padding:0 24px;font-size:13px;color:var(--muted)}a{color:var(--purple)}
+</style>
+</head>
+<body>
+<header><small>V1 · 原生 Android / Kotlin / Compose</small><h1>让每一次采集，都成为清晰的随访记录</h1><p>参考 Skinopathy Vitiligo 的拍照与随访体验，拟采用紫色主色、轻背景、圆角卡片和清晰的结果层级。本页为设计提案，非该软件截图；姓名、数量与趋势均为示例。</p></header>
+<main class="screens">
+<article class="screen"><div class="status"><span>9:41</span><span>● ▰</span></div><div class="content">
+<div class="head"><div><div class="eyebrow">白癜风数字化随访</div><h2 style="margin-bottom:0">记录皮肤的变化</h2></div><div class="avatar">肤</div></div>
+<section class="hero"><span class="pill" style="background:#ffffff26;color:white">本机离线保存</span><h3 style="margin-top:15px">开始一次标准采集</h3><p>选择患者和病灶，用照片记录变化。</p><div class="cta">＋ 开始拍照采集</div></section>
+<div class="metrics"><div class="metric"><b>8</b><span>患者档案 · 示例</span></div><div class="metric"><b>12</b><span>待同步记录 · 示例</span></div></div>
+<div class="section"><h3>采集准备</h3><span>查看说明 ›</span></div>
+<section class="card row"><div class="avatar">▦</div><div><h3>标定贴与拍摄指导</h3><p>打印贴片，了解标准拍摄方法</p></div></section>
+<section class="card row"><div class="avatar">↗</div><div><h3>本地记录与待上传任务</h3><p>随时查看保存状态</p></div></section>
+<p class="note">首页数量读取本机真实记录；没有数据时展示引导。</p>
+</div><nav class="nav"><span class="active">⌂ 首页</span><span>○ 患者</span><span>▤ 本地任务</span></nav></article>
+<article class="screen"><div class="status"><span>9:41</span><span>● ▰</span></div><div class="content">
+<div class="head"><div><div class="eyebrow">病例管理</div><h2>患者档案</h2></div><span class="pill">＋ 新建患者</span></div>
+<div class="search">⌕ 搜索患者姓名</div><div class="section"><h3>全部患者</h3><span>8 位 · 示例</span></div>
+<section class="card"><div class="row"><div class="avatar">张</div><div class="grow"><h3>张女士（示例）</h3><p>查看病灶与采集历史</p></div><span>›</span></div><div style="margin-top:14px;text-align:right" class="danger">删除患者</div></section>
+<section class="card"><div class="row"><div class="avatar">李</div><div class="grow"><h3>李先生（示例）</h3><p>查看病灶与采集历史</p></div><span>›</span></div><div style="margin-top:14px;text-align:right" class="danger">删除患者</div></section>
+<section class="card"><h3>一个病灶，持续记录</h3><p>进入患者档案后创建病灶，在同一病灶下持续拍照，便于历史对比。</p></section>
+<div class="device">手机相机与 Orbbec Gemini 在采集前独立选择，选择后再启动预览。</div><p class="note">删除按钮保留二次确认，并明确关联数据的删除范围。</p>
+</div><nav class="nav"><span>⌂ 首页</span><span class="active">○ 患者</span><span>▤ 本地任务</span></nav></article>
+<article class="screen"><div class="status"><span>9:41</span><span>● ▰</span></div><div class="content">
+<div class="eyebrow">‹ 病灶详情</div><h2>左手背 · 随访记录</h2><span class="pill">最近两次记录对比</span>
+<section class="card" style="margin-top:16px"><div class="split"><div><div class="photo">较早原图</div><div class="label">10月16日 · 示例</div></div><div><div class="photo">最近原图</div><div class="label">10月30日 · 示例</div></div></div><div class="metrics" style="margin-bottom:0"><div><span class="eyebrow">2D 投影面积</span><h3>126.4 mm²</h3></div><div><span class="eyebrow">综合色差 ΔE</span><h3>18.6</h3></div></div></section>
+<section class="card"><h3>面积变化趋势</h3><span class="eyebrow">根据已保存的分析结果绘制</span><svg class="chart" viewBox="0 0 280 100" aria-label="仅用于展示布局的示例趋势"><path d="M0 90H280 M0 45H280" stroke="#eee8f5" fill="none"/><path d="M8 23L70 42L140 36L208 58L272 69" stroke="#7154b3" stroke-width="3" fill="none"/><g fill="#7154b3"><circle cx="8" cy="23" r="4"/><circle cx="70" cy="42" r="4"/><circle cx="140" cy="36" r="4"/><circle cx="208" cy="58" r="4"/><circle cx="272" cy="69" r="4"/></g></svg><p>示例趋势，不代表疗效判断。</p></section>
+<div class="cta">＋ 为此病灶继续采集</div><div class="outline">查看完整采集记录</div><p class="note">实际结果来自现有标定与人工勾画分析；原图对比需结合拍摄条件解读。</p>
+</div><nav class="nav"><span>⌂ 首页</span><span class="active">○ 患者</span><span>▤ 本地任务</span></nav></article>
+</main>
+<p class="footer">拟同步覆盖：病灶管理、相机选择与质量提示、照片复核、标定贴说明和离线任务页。所有业务入口继续调用现有 Kotlin / Room / CameraX / Orbbec 实现。参考：<a href="https://play.google.com/store/apps/details?id=com.skinopathy.vitiligo">官方 Google Play 页面</a> · <a href="https://vrfoundation.org/news_items/game-changer-alert-ai-revolutionizes-vitiligo-care">Vitiligo Research Foundation 公开介绍</a>。精确视觉参考待核对用户希望对齐的版本。</p>
+</body></html>

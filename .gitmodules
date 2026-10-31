@@ -1,0 +1,3 @@
+[submodule ".orbbec-android-v2"]
+	path = .orbbec-android-v2
+	url = https://gitee.com/orbbecdeveloper/OrbbecSDK-Android-Wrapper.git

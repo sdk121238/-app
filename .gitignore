@@ -1,8 +1,9 @@
-# Built application files
+# 安装与发布产物
 *.apk
-*.aar
 *.ap_
 *.aab
+# 不全局忽略 *.aar：手动接入的第三方 SDK 可能需要版本管理。
+# Gradle 生成的 AAR 已由下方 build/ 规则覆盖。
 
 # Files for the ART/Dalvik VM
 *.dex
@@ -18,7 +19,16 @@ release/
 
 # Gradle files
 .gradle/
+.kotlin/
 build/
+
+# 本项目开发工具的临时产物（根目录限定）
+/.codex-build/
+/.codex-finalizer/
+node_modules/
+
+# APK、演示文稿、预览图等导出文件
+/output/
 
 # Local configuration file (sdk path, etc)
 local.properties
@@ -40,6 +50,11 @@ captures/
 # Keystore files (重要！不要上传密钥)
 *.jks
 *.keystore
+key.properties
+keystore.properties
+
+# Orbbec SDK 是 settings.gradle.kts 引用的必需子模块，不在此忽略。
+# Gradle Wrapper JAR、源码、文档及 SDK 所需的原生库也应保留。
 
 # Google Services (如果包含敏感信息可以忽略)
 # google-services.json

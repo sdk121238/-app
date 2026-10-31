@@ -1,0 +1,88 @@
+diff --git a/obsensor_jni/build.gradle b/obsensor_jni/build.gradle
+index b1b2925..e72d327 100644
+--- a/obsensor_jni/build.gradle
++++ b/obsensor_jni/build.gradle
+@@ -31,7 +31,7 @@ android {
+                         "-DANDROID_STL=c++_shared",
+                         "-DANDROID_ARM_NEON=TRUE"
+                 cppFlags "-std=c++11", "-fopenmp", "-fdeclspec"
+-                abiFilters "arm64-v8a", "armeabi-v7a"
++                abiFilters "arm64-v8a"
+             }
+         }
+ 
+@@ -72,7 +72,8 @@ android {
+     externalNativeBuild {
+         cmake {
+             path "src/main/cpp/CMakeLists.txt"
+-            version "3.18.1"
++            // 使用本机已安装的 CMake 4.1.2；已同步将源码最低版本声明更新到 CMake 4 可兼容范围。
++            version "4.1.2"
+         }
+     }
+ 
+diff --git a/obsensor_jni/src/main/cpp/CMakeLists.txt b/obsensor_jni/src/main/cpp/CMakeLists.txt
+index 2f1dc04..15aaa46 100644
+--- a/obsensor_jni/src/main/cpp/CMakeLists.txt
++++ b/obsensor_jni/src/main/cpp/CMakeLists.txt
+@@ -3,7 +3,7 @@
+ 
+ # Sets the minimum version of CMake required to build the native library.
+ 
+-cmake_minimum_required(VERSION 3.4.1)
++cmake_minimum_required(VERSION 3.10.0)
+ project(cpp)
+ 
+ # Android 15+ 16KB memory page alignment support (backward compatible with 4KB devices)
+diff --git a/obsensor_jni/src/main/java/com/orbbec/internal/Enumerator.java b/obsensor_jni/src/main/java/com/orbbec/internal/Enumerator.java
+index 7b52495..6fd22f1 100644
+--- a/obsensor_jni/src/main/java/com/orbbec/internal/Enumerator.java
++++ b/obsensor_jni/src/main/java/com/orbbec/internal/Enumerator.java
+@@ -7,6 +7,7 @@ import android.content.Intent;
+ import android.content.IntentFilter;
+ import android.hardware.usb.UsbDevice;
+ import android.hardware.usb.UsbManager;
++import android.os.Build;
+ import android.os.Handler;
+ import android.os.HandlerThread;
+ import android.os.Looper;
+@@ -112,7 +113,12 @@ public class Enumerator {
+         intentFilter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+         intentFilter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+         intentFilter.addAction(Intent.ACTION_SCREEN_ON);
+-        context.registerReceiver(mBroadcastReceiver, intentFilter);
++        // Android 13+ 要求动态 Receiver 明确导出属性；这些插拔与屏幕事件由系统发送。
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++            context.registerReceiver(mBroadcastReceiver, intentFilter, Context.RECEIVER_EXPORTED);
++        } else {
++            context.registerReceiver(mBroadcastReceiver, intentFilter);
++        }
+ 
+         mMessagesThread = new HandlerThread("DeviceManager device availability message thread");
+         mMessagesThread.start();
+@@ -179,7 +185,12 @@ public class Enumerator {
+ 
+         IntentFilter intentFilter = new IntentFilter(action);
+         final USBPermissionReceiver receiver = new USBPermissionReceiver(context, usbDevice, action);
+-        context.registerReceiver(receiver, intentFilter);
++        // USB 授权结果只由本应用的 PendingIntent 接收，因此在新系统显式声明为不导出。
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++            context.registerReceiver(receiver, intentFilter, Context.RECEIVER_NOT_EXPORTED);
++        } else {
++            context.registerReceiver(receiver, intentFilter);
++        }
+ 
+         if (null != mHandler) {
+             Message msg = Message.obtain(mHandler, () -> {
+@@ -191,7 +202,10 @@ public class Enumerator {
+ 
+         Log.d(TAG, "requireUsbPermission launch action: " + action);
+         UsbManager usbManager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
+-        PendingIntent pi = PendingIntent.getBroadcast(context, 0, new Intent(action), PendingIntent.FLAG_IMMUTABLE);
++        // USB 服务需向 PendingIntent 回填授权结果和 UsbDevice；Intent 限定本包并只开放系统所需的可变 extras。
++        Intent permissionIntent = new Intent(action).setPackage(context.getPackageName());
++        int pendingIntentFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0;
++        PendingIntent pi = PendingIntent.getBroadcast(context, 0, permissionIntent, pendingIntentFlags);
+         usbManager.requestPermission(usbDevice, pi);
+     }
+ 

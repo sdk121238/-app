@@ -4,6 +4,10 @@
 
 ## 文件
 
+- `PhoneCameraCapture.kt`：手机预览、质量提示、复拍参考层与标准/参考拍摄入口。
+- `CaptureSessionViewModel.kt`：跨旋转的拍摄/登记状态、草稿自动保存与提交协调。
+- `EditorDraftSnapshot.kt`：轮廓、尺度、正常皮肤点与步骤的可持久化编解码。
+
 - `CameraCapture.kt`：CameraX 预览和拍照；将照片写入应用私有目录；支持病灶轮廓点选、手动比例尺和正常皮肤参考点；调用自动标定与分析，并触发离线保存。
 - `ArUcoCalibration.kt`：用 OpenCV 检测标准标记，读取角点、计算 px/mm，透视校正参考块区域，估算逐通道颜色修正参数。
 - `ImageQuality.kt`：从图像采样估算曝光、边缘细节和质量提示。属于启发式提示，不是临床质量判定。

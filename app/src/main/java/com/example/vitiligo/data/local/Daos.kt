@@ -15,6 +15,10 @@ import kotlinx.coroutines.flow.Flow
     /** 删除流程在同一个 Room 事务中调用以下查询，先清除子表再删除患者。 */
     @Query("SELECT imagePath FROM captures WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId)")
     suspend fun imagePathsForPatient(patientId: String): List<String>
+    @Query("SELECT imagePath FROM capture_drafts WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId)")
+    suspend fun draftImagePathsForPatient(patientId: String): List<String>
+    @Query("DELETE FROM capture_drafts WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId)")
+    suspend fun deletePatientDrafts(patientId: String)
     @Query("DELETE FROM upload_tasks WHERE captureId IN (SELECT id FROM captures WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId))")
     suspend fun deletePatientTasks(patientId: String)
     @Query("DELETE FROM captures WHERE lesionId IN (SELECT id FROM lesions WHERE patientId = :patientId)")
@@ -34,7 +38,21 @@ import kotlinx.coroutines.flow.Flow
 @Dao interface CaptureDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: CaptureEntity)
     @Query("SELECT * FROM captures WHERE id = :id") suspend fun get(id: String): CaptureEntity?
+    @Query("SELECT * FROM captures ORDER BY capturedAt DESC, id DESC") fun observeAll(): Flow<List<CaptureEntity>>
+    @Query("SELECT imagePath FROM captures") suspend fun imagePaths(): List<String>
     @Query("SELECT * FROM captures WHERE lesionId = :lesionId ORDER BY capturedAt DESC") fun observeForLesion(lesionId: String): Flow<List<CaptureEntity>>
+}
+
+/** 草稿独立于历史记录保存，重启后仍能恢复编辑；相同时间使用主键稳定排序。 */
+@Dao interface DraftDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: CaptureDraftEntity)
+    @Query("SELECT * FROM capture_drafts WHERE captureId = :id") suspend fun get(id: String): CaptureDraftEntity?
+    @Query("SELECT * FROM capture_drafts ORDER BY capturedAt DESC, captureId DESC") fun observeAll(): Flow<List<CaptureDraftEntity>>
+    @Query("SELECT * FROM capture_drafts WHERE lesionId = :lesionId ORDER BY capturedAt DESC, captureId DESC LIMIT 1")
+    suspend fun getForLesion(lesionId: String): CaptureDraftEntity?
+    @Query("DELETE FROM capture_drafts WHERE captureId = :id") suspend fun delete(id: String)
+    @Query("UPDATE capture_drafts SET editorState = :state WHERE captureId = :id") suspend fun updateEditor(id: String, state: String)
+    @Query("SELECT imagePath FROM capture_drafts") suspend fun imagePaths(): List<String>
 }
 
 /** 上传任务队列；标记失败会递增重试次数，标记成功则清除错误文本。 */

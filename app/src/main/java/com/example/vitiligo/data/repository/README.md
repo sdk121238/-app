@@ -4,6 +4,8 @@
 
 ## 文件
 
+- `CaptureDraftService.kt`：草稿登记、编辑保存、仅照片记录及完成采集的事务边界；完成时原子写入记录与任务并移除草稿。
+
 - `RoomRepositories.kt`：患者、病灶、采集记录和上传队列 Repository 的 Room 实现。
 - `PatientDeletionService.kt`：在 Room 事务内删除患者及关联记录，提交后清理受目录限制的关联照片，并向界面报告文件清理失败数量。
 

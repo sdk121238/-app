@@ -12,6 +12,8 @@ V1.3 已移除外接相机 SDK，仅使用手机 CameraX。每次 APK 构建会�
 
 ## 打开与构建
 
+V1.4 优化离线随访：持久草稿、三步复核、首页快捷复拍、上次照片构图参考，以及历史任意两次比较。详见 [随访流程说明](docs/followup-flow-guide.md)。
+
 使用 Android Studio 打开项目根目录，等待 Gradle 同步后运行 `app`。需要 Android SDK 35、JDK 17 和网络可用的 Gradle 依赖缓存。
 
 

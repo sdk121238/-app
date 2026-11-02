@@ -2,6 +2,9 @@
 package com.example.vitiligo
 
 import android.os.Bundle
+import android.net.Uri
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -45,12 +48,17 @@ fun VitiligoApp() {
                 launchSingleTop = true
             }
         }
+        // 所有入口共用同一条采集路由，草稿标识作为可空查询参数传递。
+        fun openCapture(lesionId: String, draftId: String? = null) {
+            val destination = "capture/${Uri.encode(lesionId)}" + (draftId?.let { "?draftId=${Uri.encode(it)}" } ?: "")
+            navController.navigate(destination) { launchSingleTop = true }
+        }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (!inCapture) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    listOf(Triple("home", "首页", Glyph.HOME), Triple("patients", "患者", Glyph.PATIENT), Triple("uploads", "本地任务", Glyph.TASKS)).forEach { (destination, label, glyph) ->
+                    listOf(Triple("home", "首页", Glyph.HOME), Triple("patients", "患者", Glyph.PATIENT), Triple("uploads", "数据管理", Glyph.TASKS)).forEach { (destination, label, glyph) ->
                         NavigationBarItem(selected = selected == destination, onClick = { navigateTop(destination) },
                             icon = { AppGlyph(glyph, tint = if (selected == destination) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }, label = { Text(label) })
                     }
@@ -59,18 +67,24 @@ fun VitiligoApp() {
         ) { padding ->
             // 消费 Scaffold 已处理的窗口边距，子页面不会再次重复添加状态栏或导航栏高度。
             NavHost(navController, startDestination = "home", modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                composable("home") { HomeScreen(onPatients = { navigateTop("patients") }, onUploadQueue = { navigateTop("uploads") }, onCalibrationTarget = { navController.navigate("sticker") }) }
+                composable("home") { HomeScreen(onPatients = { navigateTop("patients") }, onUploadQueue = { navigateTop("uploads") }, onCalibrationTarget = { navController.navigate("sticker") },
+                    onCapture = { lesionId, draftId -> openCapture(lesionId, draftId) },
+                    onHistory = { navController.navigate("history/${Uri.encode(it)}") },
+                    onDrafts = { navController.navigate("drafts") }) }
                 composable("patients") { PatientScreen(onPatientSelected = { navController.navigate("patient/$it") }, onBack = { navController.popBackStack() }) }
                 composable("patient/{patientId}") { backStack ->
                     PatientDetailScreen(backStack.arguments?.getString("patientId") ?: "",
-                        onOpenCapture = { navController.navigate("capture/$it") },
+                        onOpenCapture = { openCapture(it) },
                         onOpenHistory = { navController.navigate("history/$it") }, onBack = { navController.popBackStack() })
                 }
-                composable("capture/{lesionId}") { backStack ->
-                    com.example.vitiligo.camera.CaptureSessionScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() })
+                composable("capture/{lesionId}?draftId={draftId}", arguments = listOf(
+                    navArgument("draftId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                )) { backStack ->
+                    com.example.vitiligo.camera.CaptureSessionScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() }, draftId = backStack.arguments?.getString("draftId"))
                 }
+                composable("drafts") { DraftsScreen(onResume = { lesionId, draftId -> openCapture(lesionId, draftId) }, onBack = { navController.popBackStack() }) }
                 composable("uploads") { UploadQueueScreen() }
-                composable("history/{lesionId}") { backStack -> CaptureHistoryScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() }) }
+                composable("history/{lesionId}") { backStack -> CaptureHistoryScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() }, onCapture = { openCapture(it) }) }
                 composable("sticker") { CalibrationStickerScreen(onBack = { navController.popBackStack() }) }
             }
         }

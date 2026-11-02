@@ -3,6 +3,7 @@ package com.example.vitiligo.data.repository
 
 import androidx.room.withTransaction
 import com.example.vitiligo.data.local.VitiligoDatabase
+import com.example.vitiligo.data.local.deleteUnreferencedCapturePhoto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -13,20 +14,18 @@ class PatientDeletionService(private val database: VitiligoDatabase, private val
         require(patientId.isNotBlank())
         val paths = database.withTransaction {
             val dao = database.patients()
-            val images = dao.imagePathsForPatient(patientId).distinct()
+            val images = (dao.imagePathsForPatient(patientId) + dao.draftImagePathsForPatient(patientId)).distinct()
             dao.deletePatientTasks(patientId)
+            dao.deletePatientDrafts(patientId)
             dao.deletePatientCaptures(patientId)
             dao.deletePatientLesions(patientId)
             dao.deletePatient(patientId)
             images
         }
-        val root = capturesDirectory.canonicalFile.toPath()
-        paths.count { path ->
-            // 仅删除 captures 目录内的普通文件，禁止损坏的数据库路径越界删除其他文件。
-            runCatching {
-                val file = File(path).canonicalFile
-                !file.toPath().startsWith(root) || (file.exists() && (!file.isFile || !file.delete()))
-            }.getOrDefault(true)
+        database.withTransaction {
+            // 其他患者、已完成记录或新草稿仍引用的照片必须保留。
+            val references = database.captures().imagePaths() + database.drafts().imagePaths()
+            paths.count { !deleteUnreferencedCapturePhoto(capturesDirectory, it, references) }
         }
     }
 }

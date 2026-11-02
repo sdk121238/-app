@@ -20,8 +20,8 @@ android {
         applicationId = "com.example.vitiligo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // 手机版本只携带 arm64 OpenCV，控制 APK 体积。

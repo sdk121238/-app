@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -43,29 +44,49 @@ private class CaptureHistoryViewModelFactory(private val app: VitiligoApplicatio
 }
 
 @Composable
-fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null) {
+fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null, onCapture: ((String) -> Unit)? = null) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val vm = viewModel<CaptureHistoryViewModel>(key = "history-$lesionId", factory = CaptureHistoryViewModelFactory(app, lesionId))
     val records by vm.records.collectAsStateWithLifecycle()
     val bodySite by produceState("随访记录", lesionId) { value = app.lesions.get(lesionId)?.bodySite ?: "随访记录" }
-    val chronological = remember(records) { records.reversed() }
+    val chronological = remember(records) { records.sortedWith(compareBy<CaptureRecord> { it.capturedAt }.thenBy { it.id }) }
+    var baselineId by rememberSaveable(lesionId) { mutableStateOf<String?>(null) }
+    var comparisonId by rememberSaveable(lesionId) { mutableStateOf<String?>(null) }
+    // 首次记录作为默认基线；新增记录不会覆盖用户已选的比较对象。
+    val baseline = chronological.find { it.id == baselineId } ?: chronological.firstOrNull()
+    val comparison = chronological.find { it.id == comparisonId && it.id != baseline?.id }
+        ?: chronological.lastOrNull { it.id != baseline?.id }
+    val selectedPair = listOfNotNull(baseline, comparison).sortedWith(compareBy<CaptureRecord> { it.capturedAt }.thenBy { it.id })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { PageHeading("历史与趋势", "$bodySite · ${records.size} 次采集", onBack) }
+        if (onCapture != null) item { Button(onClick = { onCapture(lesionId) }, modifier = Modifier.fillMaxWidth()) { Text("为此病灶再次拍照") } }
         if (records.isEmpty()) item { EmptyState("等待第一份采集记录", "返回病灶并开始拍照，完成标定、勾画和保存后即可查看。") }
         else {
-            val latest = records.first()
+            val latest = chronological.last()
             item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MetricCard("最近面积 · mm²", formatValue(latest.analysis?.areaMm2), Modifier.weight(1f))
-                MetricCard("综合色差 · ΔE", formatValue(latest.analysis?.colorDifference), Modifier.weight(1f))
+                MetricCard("最近面积 · mm²", formatValue(latest.validAnalysis()?.areaMm2), Modifier.weight(1f))
+                MetricCard("综合色差 · ΔE", formatValue(latest.validAnalysis()?.colorDifference), Modifier.weight(1f))
             } }
-            if (records.size >= 2) item { CompareLatestCaptures(records[0], records[1]) }
-            if (records.size >= 2) item { HistoricalAlignmentPanel(newer = records[0], older = records[1]) }
+            if (baseline != null && comparison != null) {
+                item {
+                    OutlinedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("选择两次采集", style = MaterialTheme.typography.titleLarge)
+                            Text("默认首次与最新；可任选两条不同记录。配准以所选记录中较晚的一张为参考。", style = MaterialTheme.typography.bodySmall)
+                            HistoryRecordPicker("基线记录", chronological, baseline.id, comparison.id) { baselineId = it }
+                            HistoryRecordPicker("对比记录", chronological, comparison.id, baseline.id) { comparisonId = it }
+                        }
+                    }
+                }
+                item { CompareLatestCaptures(newer = selectedPair.last(), older = selectedPair.first()) }
+                item { HistoricalAlignmentPanel(newer = selectedPair.last(), older = selectedPair.first()) }
+            }
             item { OutlinedCard(colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     Text("随访变化", style = MaterialTheme.typography.titleLarge)
-                    TrendChart("2D 投影面积 · mm²", chronological.mapNotNull { it.analysis?.areaMm2?.takeIf { value -> value.isFinite() } })
-                    TrendChart("综合色差 · ΔE", chronological.mapNotNull { it.analysis?.colorDifference?.takeIf { value -> value.isFinite() } })
-                    Text("按采集顺序绘制已保存数值；请结合拍摄距离、角度与标定条件解读变化。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TrendChart("2D 投影面积 · mm²", chronological.mapNotNull { it.validAnalysis()?.areaMm2?.takeIf { value -> value.isFinite() } })
+                    TrendChart("综合色差 · ΔE", chronological.mapNotNull { it.validAnalysis()?.colorDifference?.takeIf { value -> value.isFinite() } })
+                    Text("只绘制有效分析数值；缺失记录被跳过，横向间隔不代表时间。数值受距离、角度、光照和标定影响，不能单独用于判断疗效。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } }
             item { Text("完整采集记录", style = MaterialTheme.typography.titleLarge) }
@@ -74,9 +95,10 @@ fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null) {
             OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(DateFormat.getDateTimeInstance().format(Date(record.capturedAt)), style = MaterialTheme.typography.titleMedium)
+                    StatusPill(historyAnalysisLabel(record))
                     CapturePhoto(record.imagePath, Modifier.fillMaxWidth().height(220.dp), "采集原图")
-                    Text("2D 面积  ${formatValue(record.analysis?.areaMm2)} mm²", style = MaterialTheme.typography.titleMedium)
-                    Text("综合色差 ΔE  ${formatValue(record.analysis?.colorDifference)}")
+                    Text("2D 面积  ${formatValue(record.validAnalysis()?.areaMm2)} mm²", style = MaterialTheme.typography.titleMedium)
+                    Text("综合色差 ΔE  ${formatValue(record.validAnalysis()?.colorDifference)}")
                     record.analysis?.failureReason?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("标定比例 ${formatValue(record.calibration?.pixelsPerMm)} px/mm", style = MaterialTheme.typography.bodySmall)
@@ -89,6 +111,36 @@ fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null) {
             }
         }
     }
+}
+
+/** 选择器禁用另一栏已选记录，确保照片对比与配准始终接收同一对不同记录。 */
+@Composable
+private fun HistoryRecordPicker(label: String, records: List<CaptureRecord>, selectedId: String, excludedId: String?, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val selected = records.first { it.id == selectedId }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("$label：第${records.indexOf(selected) + 1}次 · ${DateFormat.getDateTimeInstance().format(Date(selected.capturedAt))}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            records.forEachIndexed { index, record ->
+                DropdownMenuItem(
+                    text = { Text("第${index + 1}次 · ${DateFormat.getDateTimeInstance().format(Date(record.capturedAt))} · ${historyAnalysisLabel(record)}") },
+                    enabled = record.id != excludedId,
+                    onClick = { onSelect(record.id); expanded = false },
+                )
+            }
+        }
+    }
+}
+
+/** 无效分析不能进入摘要、差值或趋势，即使旧记录中仍有数值。 */
+private fun CaptureRecord.validAnalysis() = analysis?.takeIf { it.isValid }
+private fun historyAnalysisLabel(record: CaptureRecord): String = when {
+    record.analysis == null || (record.calibration == null && record.annotation == null &&
+        record.analysis.areaMm2 == null && record.analysis.colorDifference == null) -> "仅照片记录"
+    record.analysis.isValid -> "分析有效"
+    else -> "分析无效 · 仅供照片参考"
 }
 
 /** 历史照片在 IO 线程解码为展示尺寸，保留磁盘原图，避免列表同时解码多张全分辨率照片。 */
@@ -116,22 +168,23 @@ private fun CapturePhoto(path: String, modifier: Modifier, description: String) 
 
 @Composable
 private fun CompareLatestCaptures(newer: CaptureRecord, older: CaptureRecord) {
-    val areaDelta = newer.analysis?.areaMm2?.let { n -> older.analysis?.areaMm2?.let { n - it } }
-    val colorDelta = newer.analysis?.colorDifference?.let { n -> older.analysis?.colorDifference?.let { n - it } }
+    val areaDelta = newer.validAnalysis()?.areaMm2?.let { n -> older.validAnalysis()?.areaMm2?.let { n - it } }
+    val colorDelta = newer.validAnalysis()?.colorDifference?.let { n -> older.validAnalysis()?.colorDifference?.let { n - it } }
     OutlinedCard(colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("最近两次对比", style = MaterialTheme.typography.titleLarge)
+            Text("所选两次对比", style = MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf("较早" to older, "最近" to newer).forEach { (label, record) ->
+                listOf("较早" to older, "较晚" to newer).forEach { (label, record) ->
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(historyAnalysisLabel(record), style = MaterialTheme.typography.labelSmall)
                         CapturePhoto(record.imagePath, Modifier.fillMaxWidth().height(130.dp), "$label 采集照片")
                         Text("$label · ${DateFormat.getDateInstance().format(Date(record.capturedAt))}", style = MaterialTheme.typography.labelSmall)
-                        Text("${formatValue(record.analysis?.areaMm2)} mm²", style = MaterialTheme.typography.titleSmall)
+                        Text("${formatValue(record.validAnalysis()?.areaMm2)} mm²", style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
             Text("面积变化 ${signedValue(areaDelta)} mm² · 色差变化 ${signedValue(colorDelta)}", style = MaterialTheme.typography.bodySmall)
-            Text("原图并排展示，未进行像素级配准。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("原图并排展示，未进行像素级配准。数字差值只描述有效分析结果，不代表改善、恶化或疗效。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

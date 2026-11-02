@@ -76,435 +76,244 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.hypot
 
-/** 仅使用手机 CameraX 采集，沿用原图复核与保存流程。 */
+/** 草稿在数据库登记后才进入复核；返回时等待编辑写入，不把内存状态当成已保存。 */
 @Composable
-fun CameraCaptureScreen(openCvReady: Boolean, onCaptured: (String, String) -> Unit, onCameraError: (String) -> Unit, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Surface(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                TextButton(onClick = onBack) { Text("返回病灶") }
-                Text("手机相机", Modifier.padding(12.dp), style = MaterialTheme.typography.titleMedium)
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-            CameraXCaptureScreen(openCvReady, { path -> onCaptured(path, android.os.Build.MODEL) }, onCameraError, onBack)
-        }
-    }
-}
-
-/** 手机相机采集：实时门控、坐标映射及生命周期释放。 */
-@Composable
-@androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
-private fun CameraXCaptureScreen(openCvReady: Boolean, onCaptured: (String) -> Unit, onCameraError: (String) -> Unit, onBack: () -> Unit) {
-    val context = LocalContext.current
-    val algorithms = (context.applicationContext as VitiligoApplication).algorithms
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
-    var imageAnalysis by remember { mutableStateOf<ImageAnalysis?>(null) }
-    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    var previewView by remember { mutableStateOf<PreviewView?>(null) }
-    var liveReport by remember { mutableStateOf<LiveFrameReport?>(null) }
-    var cameraError by remember { mutableStateOf<String?>(null) }
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
-    val cameraScreenActive = remember { AtomicBoolean(true) }
-    var liveClock by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-    LaunchedEffect(Unit) { while (true) { delay(150); liveClock = android.os.SystemClock.elapsedRealtime() } }
-    // 页面退出时先标记失效，再解除分析和相机绑定；异步 Provider 回调会检查此标记，避免离屏后重新绑定。
-    DisposableEffect(lifecycleOwner, cameraScreenActive) {
-        onDispose {
-            cameraScreenActive.set(false)
-            imageAnalysis?.clearAnalyzer()
-            cameraProvider?.unbindAll()
-            analysisExecutor.shutdown()
-        }
-    }
-    val currentReport = liveReport
-    val fresh = currentReport != null && liveClock - currentReport.capturedAtElapsedMs <= MAX_LIVE_REPORT_AGE_MS
-    // 界面快门状态要求报告新鲜、质量门控通过且拍照用例已创建；点击回调会再次校验报告时效。
-    val shutterReady = fresh && currentReport?.canCapture == true && imageCapture != null
-    Column(Modifier.fillMaxSize()) {
-        if (!granted) {
-            Text("需要相机权限才能拍摄", Modifier.padding(20.dp))
-            Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, Modifier.padding(horizontal = 20.dp)) { Text("允许相机权限") }
-            OutlinedButton(onClick = onBack, Modifier.padding(20.dp)) { Text("返回") }
-        } else {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(18.dp)).clipToBounds()) {
-                AndroidView(factory = { viewContext ->
-                    PreviewView(viewContext).apply {
-                        implementationMode = ImplementationMode.COMPATIBLE
-                        scaleType = ScaleType.FILL_CENTER
-                        // AndroidView 不会自动裁剪原生视图。限制 TextureView 的变换画面在预览自身范围内。
-                        outlineProvider = android.view.ViewOutlineProvider.BOUNDS
-                        clipToOutline = true
-                        clipChildren = true
-                        previewView = this
-                        val future = ProcessCameraProvider.getInstance(viewContext)
-                        future.addListener({
-                            if (!cameraScreenActive.get()) return@addListener
-                            runCatching {
-                                val provider = future.get()
-                                post {
-                                    if (!cameraScreenActive.get()) return@post
-                                    try {
-                                        val viewPort = viewPort ?: error("取景区域尚未布局完成")
-                                        val rotation = display?.rotation ?: android.view.Surface.ROTATION_0
-                                        val preview = Preview.Builder().setTargetRotation(rotation).build().also { it.surfaceProvider = surfaceProvider }
-                                        val capture = ImageCapture.Builder().setTargetRotation(rotation).build()
-                                        val analysis = ImageAnalysis.Builder()
-                                            .setTargetResolution(android.util.Size(640, 480))
-                                            .setTargetRotation(rotation)
-                                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                            .build()
-                                        analysis.setAnalyzer(analysisExecutor, algorithms.live.create { report, sourceTransform ->
-                                            if (!cameraScreenActive.get()) return@create
-                                            mainExecutor.execute {
-                                                if (!cameraScreenActive.get()) return@execute
-                                                val targetTransform = outputTransform
-                                            val mapped = if (report.markerCorners.isEmpty() && report.targetCorners.isEmpty()) {
-                                                // 无标定贴报告不含覆盖多边形；保留曝光、清晰度和稳定性门控结果。
-                                                report
-                                            } else if (sourceTransform != null && targetTransform != null && report.markerCorners.size == 4 && report.targetCorners.size == 4) {
-                                                    runCatching {
-                                                        val transform = CoordinateTransform(sourceTransform, targetTransform)
-                                                        fun map(points: List<LivePoint>): List<LivePoint> {
-                                                            val coordinates = points.flatMap { listOf(it.x, it.y) }.toFloatArray()
-                                                            transform.mapPoints(coordinates)
-                                                            return coordinates.toList().chunked(2).map { LivePoint(it[0], it[1]) }
-                                                        }
-                                                        report.copy(markerCorners = map(report.markerCorners), targetCorners = map(report.targetCorners))
-                                                    }.getOrElse { report.copy(markerCorners = emptyList(), targetCorners = emptyList(), canCapture = false, guidance = "预览坐标定位失败，请重新对准标定贴") }
-                                                } else report.copy(markerCorners = emptyList(), targetCorners = emptyList(), canCapture = false, guidance = "正在建立预览坐标，请稍候")
-                                                liveReport = mapped
-                                            }
-                                        })
-                                        // 共用 PreviewView 的 ViewPort，使分析帧和预览视野裁剪一致，后续才能正确映射叠加点。
-                                        val group = UseCaseGroup.Builder()
-                                            .setViewPort(viewPort)
-                                            .addUseCase(preview)
-                                            .addUseCase(capture)
-                                            .addUseCase(analysis)
-                                            .build()
-                                        provider.unbindAll()
-                                        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, group)
-                                        cameraProvider = provider
-                                        imageCapture = capture
-                                        imageAnalysis = analysis
-                                        cameraError = null
-                                    } catch (error: Exception) {
-                                        cameraError = "相机初始化失败：${error.message ?: "未知错误"}"
-                                        onCameraError(cameraError!!)
-                                    }
-                                }
-                            }.onFailure { error ->
-                                cameraError = "相机初始化失败：${error.message ?: "未知错误"}"
-                                onCameraError(cameraError!!)
-                            }
-                        }, mainExecutor)
-                    }
-                }, modifier = Modifier.fillMaxSize().clipToBounds())
-                Canvas(Modifier.fillMaxSize()) {
-                    val report = liveReport
-                    val corners = report?.targetCorners.orEmpty()
-                    if (fresh && report != null && corners.size == 4) {
-                        val path = androidx.compose.ui.graphics.Path().apply {
-                            moveTo(corners[0].x, corners[0].y)
-                            corners.drop(1).forEach { lineTo(it.x, it.y) }
-                            close()
-                        }
-                        drawPath(path, if (report.canCapture) Color.Green else Color.Yellow, style = Stroke(3.dp.toPx()))
-                        report.markerCorners.forEach { drawCircle(Color.Magenta, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(it.x, it.y)) }
-                    }
-                }
-            }
-            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        when { currentReport == null -> if (openCvReady) "正在启动相机并检测画面…" else "OpenCV 未就绪，实时质量提示不可用"; fresh -> currentReport.guidance; else -> "实时检测状态已过期，请等待相机恢复分析。" },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (fresh || currentReport == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                    )
-                    if (currentReport != null) {
-                        if (fresh) {
-                            if (currentReport.markerId != null) {
-                                Text("标定贴占比 ${currentReport.targetSizeRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}% · 透视对称度 ${currentReport.perspectiveRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}%")
-                                Text("参考色块：${if (currentReport.referenceBlocksVisible == true) "可见" else "未通过"} · 灰阶对比 ${currentReport.referenceBlockContrast?.let { "%.1f".format(it) } ?: "—"}")
-                            } else {
-                                Text("未检测到标定贴：距离、角度、面积尺度和颜色校正不可用；可拍照，分析时需手动标定。", color = MaterialTheme.colorScheme.tertiary)
-                            }
-                            Text("画面曝光 ${(currentReport.meanExposure?.times(100))?.toInt() ?: 0}% · 高光裁切 ${(currentReport.clippedPixelRatio?.times(100))?.toInt() ?: 0}% · 清晰度 ${"%.1f".format(currentReport.sharpness ?: 0.0)}")
-                            Text("拍摄提示为工程参考，需在目标手机上验证。", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-            }
-            cameraError?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
-            Button(onClick = {
-                val capture = imageCapture ?: return@Button onCameraError("相机尚未准备完成")
-                val clickReport = liveReport
-                val reportAge = clickReport?.let { android.os.SystemClock.elapsedRealtime() - it.capturedAtElapsedMs }
-                if (clickReport?.canCapture != true || reportAge == null || reportAge !in 0..MAX_LIVE_REPORT_AGE_MS) {
-                    clickReport?.let { liveReport = it.copy(canCapture = false, guidance = "拍摄条件已过期，请等待实时检测恢复") }
-                    return@Button
-                }
-                // 使用应用私有目录保存原图；不申请公共存储权限，也不会因卸载外部文件管理而丢失路径语义。
-                val file = File(context.filesDir, "captures/${System.currentTimeMillis()}.jpg").apply { parentFile?.mkdirs() }
-                capture.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), mainExecutor, object : ImageCapture.OnImageSavedCallback {
-                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) = ContextCompat.getMainExecutor(context).execute { onCaptured(file.absolutePath) }
-                    override fun onError(exception: ImageCaptureException) = ContextCompat.getMainExecutor(context).execute { onCameraError("拍照失败：${exception.message ?: "未知错误"}") }
-                })
-            }, enabled = shutterReady, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text(if (shutterReady) "条件合格 · 拍照" else "等待曝光、清晰度和稳定性检查") }
-        }
-    }
-}
-
-private const val MAX_LIVE_REPORT_AGE_MS = 900L
-
-/** 将照片交给轮廓编辑器，分析完成后写入 Room 和离线上传队列。 */
-@Composable
-fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit) {
+fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? = null) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
-    val scope = rememberCoroutineScope()
-    var capturedPath by rememberSaveable(lesionId) { mutableStateOf<String?>(null) }
-    var capturedDevice by rememberSaveable(lesionId) { mutableStateOf(android.os.Build.MODEL) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var resultText by rememberSaveable(lesionId) { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var saveError by remember { mutableStateOf<String?>(null) }
-    // 重试使用同一个记录 ID：即使首次只写入采集表、队列写入失败，也不会重复生成采集记录。
-    val captureId = rememberSaveable(capturedPath) { UUID.randomUUID().toString() }
-    val capturedAt = rememberSaveable(capturedPath) { System.currentTimeMillis() }
-    // 保存期间拦截返回并用模态进度层阻止重复提交；失败则留在复核页，允许重试。
-    BackHandler(enabled = saving) { }
-    if (saving) AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text("正在保存采集记录") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("正在保存标定信息、分析结果与本地任务…") }
+    val factory = remember(app, lesionId, draftId) { object : androidx.lifecycle.ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = CaptureSessionViewModel(app, lesionId, draftId) as T
+    } }
+    val vm: CaptureSessionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "capture-$lesionId-${draftId ?: "new"}", factory = factory)
+    val state by vm.state.collectAsState()
+    BackHandler { if (!state.busy) { if (state.completed != null) onBack() else vm.leave(onBack) } }
+    if (state.busy) AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text("正在保存") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("请稍候，正在将照片或编辑内容写入本机。") }
     })
-    if (error != null && capturedPath == null) AlertDialog(
-        onDismissRequest = { error = null }, title = { Text("采集提示") }, text = { Text(error!!) },
-        confirmButton = { TextButton(onClick = { error = null }) { Text("知道了") } },
-    )
-    when {
-        resultText != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            PageHeading("采集已保存", "步骤 3 / 3 · 本地留档", onBack)
-            AppGlyph(Glyph.CHECK, Modifier.size(64.dp))
-            InfoCard("本次记录已完成", resultText!!)
-            Text("返回病灶后，可在“历史与趋势”中查看照片和结果。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("返回病灶") }
-        }
-        capturedPath == null -> {
-            CameraCaptureScreen(app.openCvReady, { path, device -> error = null; capturedPath = path; capturedDevice = device }, { error = it }, onBack)
-        }
-        else -> CaptureReviewScreen(capturedPath!!, app.openCvReady, onBack, onRetake = { capturedPath = null; saveError = null }, saveError = saveError) { calibration, analysis, path, annotation ->
-            if (saving) return@CaptureReviewScreen
-            saving = true
-            saveError = null
-            // 先持久化采集记录，再创建本地上传任务；保存失败时向用户展示错误，不伪装成功。
-            scope.launch {
-                try {
-                    val record = CaptureRecord(captureId, lesionId, path, capturedAt, calibration, analysis, capturedDevice, annotation = annotation)
-                    val saved = OfflineCaptureWorkflow(app.captures, app.uploads).saveCapture(record)
-                    if (saved.isSuccess) resultText = "原图、标定信息和分析结果已保存，并已创建待上传任务。\n2D 面积：${analysis.areaMm2?.let { "%.2f".format(it) } ?: "—"} mm²\n综合色差 ΔE：${analysis.colorDifference?.let { "%.2f".format(it) } ?: "—"}"
-                    else saveError = "保存失败：${saved.exceptionOrNull()?.message ?: "请重试"}"
-                } finally { saving = false }
+    Column(Modifier.fillMaxSize()) {
+        state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        Box(Modifier.weight(1f)) {
+            when {
+                state.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
+                state.completed != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    PageHeading("本次记录已保存", state.contextLabel, onBack)
+                    InfoCard("已保存在本机", state.completed!!)
+                    Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("返回随访记录") }
+                }
+                state.draft != null -> {
+                    val draft = state.draft!!
+                    key(draft.captureId) { CaptureReviewScreen(draft.imagePath, app.openCvReady,
+                        onBack = { vm.leave(onBack) }, onRetake = vm::retake, initialEditorState = draft.editorState,
+                        onEditorState = vm::editorChanged, referenceOnly = draft.referenceOnly,
+                        onPhotoOnly = vm::photoOnly, contextLabel = state.contextLabel,
+                        onAnalyze = { calibration, analysis, _, annotation -> vm.complete(calibration, analysis, annotation) }) }
+                }
+                state.pendingPhoto != null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    InfoCard("照片草稿尚未登记", "照片文件仍保留，请重试写入草稿记录。登记成功后即可恢复编辑。")
+                    Button(onClick = vm::retryRegistration) { Text("重试登记照片") }
+                }
+                state.contextLabel.isBlank() -> OutlinedButton(onClick = onBack, modifier = Modifier.padding(20.dp)) { Text("返回病例") }
+                else -> CameraCaptureScreen(app.openCvReady,
+                    onCaptured = { path, device -> vm.captured(path, device, false) },
+                    onCameraError = vm::reportError,
+                    onBack = { vm.leave(onBack) }, referencePath = state.referencePath, contextLabel = state.contextLabel,
+                    sessionBusy = state.busy, onCaptureStarted = { vm.beginCapture() },
+                    onReferenceCaptured = { path, device -> vm.captured(path, device, true) })
             }
         }
     }
 }
 
-/** 使用真实照片像素和用户勾画的多边形完成基础分析。 */
+/** 三步复核：照片/尺度、轮廓、正常皮肤与保存；顶点编辑只在用户需要时展开。 */
 @Composable
-private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack: () -> Unit, onRetake: () -> Unit, saveError: String? = null, onAnalyze: (com.example.vitiligo.domain.model.CalibrationInfo, com.example.vitiligo.domain.model.AnalysisResult, String, LesionAnnotation) -> Unit) {
+private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack: () -> Unit, onRetake: () -> Unit,
+    initialEditorState: String?, onEditorState: (String) -> Unit, referenceOnly: Boolean, onPhotoOnly: () -> Unit,
+    contextLabel: String, onAnalyze: (com.example.vitiligo.domain.model.CalibrationInfo, com.example.vitiligo.domain.model.AnalysisResult, String, LesionAnnotation) -> Unit) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val algorithms = app.algorithms
     val scope = rememberCoroutineScope()
-    val bitmap = remember(imagePath) { BitmapFactory.decodeFile(imagePath) }
+    val bitmap by produceState<Bitmap?>(null, imagePath) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(imagePath) } }
     val marker by produceState(MarkerInspection(false, null), bitmap, openCvReady) {
-        value = if (bitmap == null || !openCvReady) MarkerInspection(true, null)
-        else MarkerInspection(true, withContext(Dispatchers.Default) { algorithms.sticker.inspect(bitmap) })
+        val image = bitmap
+        value = if (image == null || !openCvReady) MarkerInspection(true, null)
+        else MarkerInspection(true, withContext(Dispatchers.Default) { algorithms.sticker.inspect(image) })
     }
-    val quality by produceState<ImageQualityReport?>(initialValue = null, bitmap) {
-        value = bitmap?.let { withContext(Dispatchers.Default) { algorithms.quality.inspect(it) } }
-    }
-    // 所有标注点使用照片原始像素坐标；屏幕绘制时单独缩放，因此预览布局变化不会改变分析几何。
-    // Offset 不是系统可直接保存的类型，使用浮点列表保存原图坐标，旋转后不丢失轮廓。
-    val pointSaver = listSaver<List<Offset>, Float>(save = { values -> values.flatMap { listOf(it.x,it.y) } }, restore = { values -> values.chunked(2).map { Offset(it[0],it[1]) } })
-    var points by rememberSaveable(imagePath, stateSaver = pointSaver) { mutableStateOf<List<Offset>>(emptyList()) }
-    var scalePoints by rememberSaveable(imagePath, stateSaver = pointSaver) { mutableStateOf<List<Offset>>(emptyList()) }
-    var referencePoint by remember { mutableStateOf<Offset?>(null) }
-    var mode by rememberSaveable(imagePath) { mutableStateOf("lesion") }
-    var markerWidthMm by rememberSaveable(imagePath) { mutableStateOf("10") }
-    var imageSize by remember { mutableStateOf(IntSize.Zero) }
+    val quality by produceState<ImageQualityReport?>(null, bitmap) { value = bitmap?.let { withContext(Dispatchers.Default) { algorithms.quality.inspect(it) } } }
+    var editor by remember(imagePath) { mutableStateOf(EditorDraftSnapshot.decode(initialEditorState) ?: EditorDraftSnapshot()) }
     var error by remember { mutableStateOf<String?>(null) }
     var segmenting by remember { mutableStateOf(false) }
     var calculating by remember { mutableStateOf(false) }
-    var segmentationVersion by rememberSaveable(imagePath) { mutableStateOf<String?>(null) }
-    var edited by rememberSaveable(imagePath) { mutableStateOf(false) }
-    var confirmed by rememberSaveable(imagePath) { mutableStateOf(false) }
-    var seed by remember { mutableStateOf<Offset?>(null) }
-    var selectedVertex by remember { mutableStateOf<Int?>(null) }
+    var advanced by remember { mutableStateOf(false) }
+    var autoAttempted by remember { mutableStateOf(false) }
     var tolerance by remember { mutableFloatStateOf(26f) }
-    var segmentationMessage by remember { mutableStateOf<String?>(null) }
-    var undo by remember { mutableStateOf<List<ContourSnapshot>>(emptyList()) }
-    fun replaceContour(next: List<Offset>) {
-        undo = (undo + ContourSnapshot(points, segmentationVersion, edited)).takeLast(30)
-        points = next; edited = true; confirmed = false; selectedVertex = null
+    var seed by remember { mutableStateOf<ImagePoint?>(null) }
+    var selected by remember { mutableStateOf<Int?>(null) }
+    var undo by remember { mutableStateOf<List<EditorDraftSnapshot>>(emptyList()) }
+    var imageSize by remember { mutableStateOf(IntSize.Zero) }
+    val working = segmenting || calculating
+    fun snapshot() = onEditorState(editor.encode())
+    fun leave() { if (!working) { snapshot(); onBack() } }
+    fun changeContour(next: List<ImagePoint>, source: String? = editor.segmentationVersion, edited: Boolean = true) {
+        undo = (undo + editor).takeLast(30)
+        editor = editor.copy(points = next, segmentationVersion = source, edited = edited, confirmed = false)
+        selected = null
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        PageHeading("照片复核与分析", "步骤 2 / 3 · 标定与勾画", onBack)
-        InfoCard("自动建议 + 人工复核", "先生成轮廓建议；识别不理想时选择病灶内部种子点重试。支持移动、插入与删除顶点。确认轮廓后，再完成尺度及正常皮肤参考。")
-        OutlinedButton(enabled = bitmap != null && openCvReady && marker.finished && !segmenting && !calculating, modifier = Modifier.fillMaxWidth(), onClick = {
-            val image = bitmap ?: return@OutlinedButton
-            val requestSeed = seed?.let { ImagePoint(it.x,it.y) }
-            val requestTolerance = tolerance.toInt()
-            segmenting = true; error = null
-            scope.launch {
-                try {
-                    // 将贴片所在区域扩展排除，避免白色参考块被当作浅色病灶。
-                    val corners = marker.result?.corners.orEmpty()
-                    val excluded = withContext(Dispatchers.Default) { stickerExclusion(corners.map { ImagePoint(it.x,it.y) }) }
-                    val result = algorithms.segmentation.segment(SegmentationRequest(image, requestSeed, excluded, requestTolerance))
-                    segmentationMessage = result.message
-                    if (result.success) {
-                        replaceContour(result.points.map { Offset(it.x,it.y) })
-                        segmentationVersion = result.version; edited = false; mode = "edit"
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e
-                } catch (e: Exception) { segmentationMessage = "分割失败：${e.message}；可继续手动勾画。"
-                } finally { segmenting = false }
+    fun segment() {
+        val image = bitmap ?: return
+        if (working || !marker.finished || !openCvReady) return
+        val inputSeed = seed; val inputTolerance = tolerance.toInt()
+        segmenting = true; autoAttempted = true; error = null
+        scope.launch {
+            try {
+                val excluded = withContext(Dispatchers.Default) { stickerExclusion(marker.result?.corners.orEmpty().map { ImagePoint(it.x,it.y) }) }
+                val result = algorithms.segmentation.segment(SegmentationRequest(image, inputSeed, excluded, inputTolerance))
+                if (result.success) { changeContour(result.points, result.version, false); editor = editor.copy(mode = "edit") }
+                else { error = result.message; advanced = true }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { error = "自动建议暂不可用，请手动修正：${e.message}"; advanced = true
+            } finally { segmenting = false }
+        }
+    }
+    LaunchedEffect(editor) { snapshot() }
+    LaunchedEffect(editor.step, marker.finished, bitmap) {
+        if (editor.step == 1 && !referenceOnly && editor.points.isEmpty() && !autoAttempted) segment()
+    }
+    BackHandler { leave() }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            PageHeading(if (referenceOnly) "保留参考照片" else "照片复核", contextLabel, ::leave)
+            Text("照片已保留为草稿；退出时会保存编辑进度。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            if (referenceOnly) InfoCard("仅照片记录", "本次使用参考拍摄模式，不生成面积或色差。可保存照片，或重新进行标准拍摄。")
+            else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("1 照片与尺度", "2 确认轮廓", "3 分析保存").forEachIndexed { i, title -> Text(title, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                        color = if (i == editor.step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                Text(when (editor.step) { 0 -> "检查照片与标定贴；没有贴片时点选已知长度的标尺两端。"; 1 -> "检查自动建议的轮廓。正确时直接确认，有误时展开修正工具。"; else -> "点击病灶旁的正常皮肤作为本张照片的颜色参考。" })
             }
-        }) { Text(if (segmenting) "正在生成轮廓…" else if (seed == null) "自动生成轮廓建议" else "根据种子点重新分割") }
-        segmentationMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        Text("区域容差 ${tolerance.toInt()} · 种子模式下较大值会包含更多相近颜色", style = MaterialTheme.typography.bodySmall)
-        Slider(tolerance, { tolerance = it }, valueRange = 8f..65f, enabled = !segmenting && !calculating)
-        if (bitmap == null) Text("照片无法读取，请返回重拍。", color = MaterialTheme.colorScheme.error)
-        if (bitmap != null) {
-            // 点击坐标从当前显示区域换算回原图像素，再依据 mode 更新病灶点、手动尺度端点或参考点。
-            Box(Modifier.fillMaxWidth().aspectRatio(bitmap.width.toFloat() / bitmap.height.toFloat()).background(Color.Black).onSizeChanged { imageSize = it }.pointerInput(mode, imageSize) { detectTapGestures { tap ->
-                if (imageSize.width > 0 && imageSize.height > 0 && !segmenting && !calculating) {
-                    val imagePoint = Offset(tap.x * bitmap.width / imageSize.width, tap.y * bitmap.height / imageSize.height)
-                    fun closest() = points.indices.minByOrNull { (points[it] - imagePoint).getDistanceSquared() }
-                    when (mode) {
-                        "seed" -> { seed = imagePoint; segmentationMessage = "种子已选择，点击上方按钮重新分割。" }
-                        "edit" -> if (selectedVertex == null) selectedVertex = closest() else {
-                            val index = selectedVertex!!
-                            if (index in points.indices) replaceContour(points.toMutableList().also { it[index] = imagePoint })
+            if (bitmap == null) Text("正在加载照片；若无法显示，可先保留草稿后重新拍摄。")
+            bitmap?.let { image ->
+                val mode = if (editor.step == 0) "scale" else if (editor.step == 2) "reference" else editor.mode
+                Box(Modifier.fillMaxWidth().aspectRatio(image.width.toFloat()/image.height).background(Color.Black)
+                    .onSizeChanged { imageSize = it }.pointerInput(mode, imageSize, working, referenceOnly) {
+                        detectTapGestures { tap ->
+                            if (working || referenceOnly || imageSize.width == 0 || imageSize.height == 0) return@detectTapGestures
+                            val point = ImagePoint((tap.x*image.width/imageSize.width).coerceIn(0f,image.width.toFloat()), (tap.y*image.height/imageSize.height).coerceIn(0f,image.height.toFloat()))
+                            fun closest() = editor.points.indices.minByOrNull { val p=editor.points[it]; (p.x-point.x)*(p.x-point.x)+(p.y-point.y)*(p.y-point.y) }
+                            when (mode) {
+                                "scale" -> if (marker.result?.detected != true) editor = editor.copy(scale = if (editor.scale.size >= 2) listOf(point) else editor.scale+point)
+                                "reference" -> editor = editor.copy(reference = point)
+                                "seed" -> { seed = point; error = "已选择种子，点击重新生成建议。" }
+                                "edit" -> if (selected == null) selected = closest() else selected?.let { index -> if (index in editor.points.indices) changeContour(editor.points.toMutableList().also { it[index]=point }) }
+                                "insert" -> changeContour(editor.points.toMutableList().also { it.add((closest() ?: -1)+1,point) })
+                                "delete" -> closest()?.let { index -> changeContour(editor.points.filterIndexed { i,_ -> i != index }) }
+                                else -> changeContour(editor.points+point, if (editor.points.isEmpty()) null else editor.segmentationVersion)
+                            }
                         }
-                        "insert" -> { val index = closest(); replaceContour(points.toMutableList().also { it.add(if (index == null) 0 else index+1, imagePoint) }) }
-                        "delete" -> closest()?.let { index -> replaceContour(points.filterIndexed { i, _ -> i != index }) }
-                        "scale" -> scalePoints = if (scalePoints.size >= 2) listOf(imagePoint) else scalePoints + imagePoint
-                        "reference" -> referencePoint = imagePoint
-                        else -> replaceContour(points + imagePoint)
-                    }
-                }
-            } }) {
-                Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                Canvas(Modifier.fillMaxSize()) {
-                    fun screen(p: Offset) = Offset(p.x * size.width / bitmap.width, p.y * size.height / bitmap.height)
-                    val displayPoints = points.map(::screen)
-                    if (displayPoints.size > 1) {
-                        val path = Path().apply { moveTo(displayPoints.first().x, displayPoints.first().y); displayPoints.drop(1).forEach { lineTo(it.x, it.y) }; if (displayPoints.size >= 3) close() }
-                        drawPath(path, Color.Red, style = androidx.compose.ui.graphics.drawscope.Stroke(4f))
-                    }
-                    displayPoints.forEach { drawCircle(Color.Yellow, 8f, it) }
-                    selectedVertex?.let { displayPoints.getOrNull(it)?.let { point -> drawCircle(Color.Cyan, 13f, point, style = Stroke(3f)) } }
-                    seed?.let { drawCircle(Color.Cyan, 10f, screen(it)) }
-                    val markerDisplay = marker.result?.corners.orEmpty().map(::screen)
-                    if (markerDisplay.size == 4) {
-                        val markerPath = Path().apply { moveTo(markerDisplay[0].x, markerDisplay[0].y); markerDisplay.drop(1).forEach { lineTo(it.x, it.y) }; close() }
-                        drawPath(markerPath, Color.Magenta, style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
-                    }
-                    val scaleDisplay = scalePoints.map(::screen)
-                    if (scaleDisplay.size == 2) drawLine(Color.Cyan, scaleDisplay[0], scaleDisplay[1], 4f)
-                    scaleDisplay.forEach { drawCircle(Color.Cyan, 8f, it) }
-                    referencePoint?.let { drawCircle(Color.Green, 10f, screen(it)) }
-                }
-            }
-            quality?.let { report ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("拍摄质量参考：${(report.score * 100).toInt()} 分")
-                        Text("曝光均值 ${(report.meanExposure * 100).toInt()}% · 边缘细节 ${"%.2f".format(report.edgeEnergy)}")
-                        if (report.warnings.isEmpty()) Text("未发现明显曝光或清晰度异常；仍请确认标定贴完整可见、与皮肤处于同一平面且镜头正对拍摄区域。")
-                        else report.warnings.forEach { Text("• $it", color = MaterialTheme.colorScheme.error) }
-                        Text("此提示为基础图像启发式检查，不能替代人工确认或临床质量验证。", style = MaterialTheme.typography.bodySmall)
+                    }) {
+                    Image(image.asImageBitmap(), "采集原图", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                    Canvas(Modifier.fillMaxSize()) {
+                        fun p(v: ImagePoint) = Offset(v.x*size.width/image.width,v.y*size.height/image.height)
+                        if (editor.points.size >= 2) {
+                            val path=Path().apply { moveTo(p(editor.points[0]).x,p(editor.points[0]).y);editor.points.drop(1).forEach { val q=p(it);lineTo(q.x,q.y) };if(editor.points.size>=3)close() }
+                            drawPath(path,if(editor.confirmed)Color.Green else Color.Yellow,style=Stroke(3.dp.toPx()))
+                        }
+                        editor.points.forEach { drawCircle(Color.Yellow,4.dp.toPx(),p(it)) }
+                        selected?.let { editor.points.getOrNull(it)?.let { v -> drawCircle(Color.Cyan,8.dp.toPx(),p(v),style=Stroke(2.dp.toPx())) } }
+                        editor.scale.forEach { drawCircle(Color.Cyan,5.dp.toPx(),p(it)) }
+                        if(editor.scale.size==2)drawLine(Color.Cyan,p(editor.scale[0]),p(editor.scale[1]),3.dp.toPx())
+                        editor.reference?.let { drawCircle(Color.Green,6.dp.toPx(),p(it)) }
+                        seed?.let { drawCircle(Color.Magenta,5.dp.toPx(),p(it)) }
                     }
                 }
             }
-        }
-        if (!openCvReady) Text("自动标定组件未能初始化；可继续使用手动标定。", color = MaterialTheme.colorScheme.error)
-        else if (!marker.finished) LinearProgressIndicator(Modifier.fillMaxWidth())
-        else marker.result?.let { result ->
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                Text(if (result.detected) "已识别标准贴片 ID 0 · 自动比例 ${"%.2f".format(result.pixelsPerMm)} px/mm" else "未完成自动标定：${result.failureReason ?: "请检查标定贴"}")
-                if (result.detected) Text(if (result.colorCorrection != null) "灰阶参考块已采样，将应用基础颜色校正。" else "比例尺可用；灰阶块未通过检查，颜色不校正。")
-                Text("标定贴需平整并与皮肤处于同一平面；结果仅供随访参考。", style = MaterialTheme.typography.bodySmall)
-            } }
-        }
-        Text("轮廓 ${points.size} 点 · ${if (confirmed) "已确认" else "待人工确认"}")
-        Text("移动模式：先点击待移动的顶点附近，再点击新位置。插入点会加在最近顶点之后。", style = MaterialTheme.typography.bodySmall)
-        // 模式纵向排列，字体放大或屏幕较窄时仍能完整点击每一项。
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FilterChip(mode == "lesion", { mode = "lesion" }, label = { Text("勾画病灶") })
-            FilterChip(mode == "seed", { mode = "seed"; seed = null }, label = { Text("选择病灶内部种子") })
-            FilterChip(mode == "edit", { mode = "edit"; selectedVertex = null }, label = { Text("移动轮廓顶点") })
-            FilterChip(mode == "insert", { mode = "insert" }, label = { Text("插入轮廓顶点") })
-            FilterChip(mode == "delete", { mode = "delete" }, label = { Text("删除轮廓顶点") })
-            FilterChip(mode == "scale", { mode = "scale" }, label = { Text("标定尺") })
-            FilterChip(mode == "reference", { mode = "reference" }, label = { Text("正常皮肤") })
-        }
-        if (marker.result?.detected != true) OutlinedTextField(markerWidthMm, { markerWidthMm = it }, label = { Text("手动标定尺实际长度 mm") }, modifier = Modifier.fillMaxWidth())
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        OutlinedButton(enabled = !segmenting && !calculating, onClick = { if (undo.isNotEmpty()) {
-            val previous = undo.last(); points = previous.points; segmentationVersion = previous.version; edited = previous.edited
-            undo = undo.dropLast(1); confirmed = false; selectedVertex = null
-        } }) { Text("撤销轮廓修改") }
-        OutlinedButton(enabled = !segmenting && !calculating, onClick = { replaceContour(emptyList()); segmentationVersion = null }) { Text("清空轮廓，重新勾画") }
-        OutlinedButton(enabled = points.size >= 3 && !segmenting && !calculating, onClick = {
-            if (ContourGeometry.isValid(points.map { ImagePoint(it.x,it.y) })) { confirmed = true; selectedVertex = null; error = null }
-            else error = "轮廓存在交叉或退化，请修正顶点后确认"
-        }) { Text(if (confirmed) "轮廓已确认" else "确认当前病灶轮廓") }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !segmenting && !calculating, onClick = { when(mode) { "scale" -> scalePoints = scalePoints.dropLast(1); "reference" -> referencePoint = null; else -> replaceContour(points.dropLast(1)) } }) { Text("撤销/清除当前点") }
-            Button(enabled = !segmenting && !calculating, onClick = {
-                if (bitmap == null || points.size < 3) { error = "请至少点击 3 个轮廓点"; return@Button }
-                if (!confirmed) { error = "请检查并确认当前轮廓后再保存"; return@Button }
-                val automatic = marker.result?.takeIf { it.detected }
-                if (automatic == null && scalePoints.size != 2) { error = "自动识别未成功，请切换到标定尺模式，点击标定物两端"; return@Button }
-                if (referencePoint == null) { error = "请切换到正常皮肤模式，点击病灶旁正常皮肤"; return@Button }
-                // 优先使用贴片内置尺寸；只有自动检测不可用时才允许用户输入实际长度并点选两端。
-                val calibration = if (automatic != null) {
-                    val refs = automatic.swatchRgb.filter { it.r in 0..255 && it.g in 0..255 && it.b in 0..255 }.map(::rgbToLab)
-                    com.example.vitiligo.domain.model.CalibrationInfo("aruco-4x4-50-id-0", 20.0, automatic.pixelsPerMm!!, refs, quality?.score ?: 0.0, automatic.swatchRgb, automatic.colorCorrection)
-                } else {
-                    val mm = markerWidthMm.toDoubleOrNull()
-                    val px = hypot((scalePoints[1].x - scalePoints[0].x).toDouble(), (scalePoints[1].y - scalePoints[0].y).toDouble())
-                    if (mm == null || mm <= 0 || px < 1) { error = "请输入有效标定物长度并重新标定"; return@Button }
-                    algorithms.calibration.analyze("manual-marker", mm, px).getOrThrow().copy(qualityScore = quality?.score ?: 0.0)
+            if (!referenceOnly && editor.step == 0) {
+                if (!marker.finished) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (marker.result?.detected == true) StatusPill("已自动标定 · ${"%.2f".format(marker.result!!.pixelsPerMm)} px/mm")
+                else {
+                    InfoCard("需要手动尺度", "在照片上依次点标尺两端，并填写它的实际长度。暂时没有尺度也可以先保存照片。")
+                    OutlinedTextField(editor.markerMm,{editor=editor.copy(markerMm=it)},label={Text("标尺实际长度（mm）")},modifier=Modifier.fillMaxWidth())
+                    Text("已选 ${editor.scale.size}/2 个端点")
+                    TextButton(onClick={editor=editor.copy(scale=emptyList())},enabled=!working){Text("重选标尺端点")}
                 }
-                val polygon = points.map { ImagePoint(it.x,it.y) }
-                val reference = referencePoint!!.let { ImagePoint(it.x,it.y) }
-                val annotation = LesionAnnotation(polygon, bitmap.width, bitmap.height, segmentationVersion, edited)
-                calculating = true
-                scope.launch {
-                    try {
-                        val analysis = withContext(Dispatchers.Default) { algorithms.measurement.analyze(bitmap, polygon, reference, calibration) }
-                        if (!analysis.isValid) error = analysis.failureReason ?: "分析无效"
-                        else onAnalyze(calibration, analysis, imagePath, annotation)
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e
-                    } catch (e: Exception) { error = e.message ?: "计算失败"
-                    } finally { calculating = false }
+                quality?.let { report -> InfoCard("照片质量参考", if(report.warnings.isEmpty()) "未发现明显曝光或清晰度异常，请确认照片完整且对焦清楚。" else report.warnings.joinToString("；")) }
+            }
+            if (!referenceOnly && editor.step == 1) {
+                if(segmenting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text("当前轮廓 ${editor.points.size} 点")
+                TextButton(onClick={advanced=!advanced},enabled=!working){Text(if(advanced)"收起修正工具" else "轮廓不准确，进行修正")}
+                if(advanced) {
+                    listOf("lesion" to "手动勾画", "edit" to "移动顶点：先选点再选新位置", "insert" to "插入顶点", "delete" to "删除顶点", "seed" to "选择病灶内部种子").forEach { (value,label) ->
+                        FilterChip(editor.mode==value,{editor=editor.copy(mode=value);selected=null},enabled=!working,label={Text(label)})
+                    }
+                    Text("区域容差 ${tolerance.toInt()}",style=MaterialTheme.typography.bodySmall)
+                    Slider(tolerance,{tolerance=it},valueRange=8f..65f,enabled=!working)
+                    OutlinedButton(onClick=::segment,enabled=!working&&openCvReady){Text("重新生成建议")}
+                    OutlinedButton(onClick={if(undo.isNotEmpty()){editor=undo.last().copy(confirmed=false);undo=undo.dropLast(1);selected=null}},enabled=!working&&undo.isNotEmpty()){Text("撤销修改")}
+                    OutlinedButton(onClick={changeContour(emptyList(),null);editor=editor.copy(mode="lesion")},enabled=!working){Text("清空并手动勾画")}
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text("计算分析结果并保存") }
+            }
+            if (!referenceOnly && editor.step == 2) {
+                StatusPill(if(editor.reference==null)"尚未选取正常皮肤" else "已选择正常皮肤参考")
+                Text("轮廓已确认；保存后可在历史记录中查看本次分析。",style=MaterialTheme.typography.bodyMedium)
+            }
+            error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+            OutlinedButton(onClick={if(!working){snapshot();onRetake()}},enabled=!working,modifier=Modifier.fillMaxWidth()){Text("重新拍照（保留当前草稿）")}
         }
-        OutlinedButton(onClick = onRetake, modifier = Modifier.fillMaxWidth()) { Text("重拍照片") }
-        OutlinedButton(onClick = onBack) { Text("取消") }
+        Surface(shadowElevation=4.dp) {
+            Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                if(!referenceOnly) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(editor.step>0) OutlinedButton(onClick={
+                        val previous=editor.step-1
+                        editor=editor.copy(step=previous,mode=if(previous==1) { if(editor.points.isEmpty()) "lesion" else "edit" } else "scale")
+                        selected=null;error=null
+                    },enabled=!working){Text("上一步")}
+                    Button(modifier=Modifier.weight(1f),enabled=!working&&bitmap!=null&&marker.finished,onClick={
+                        error=null
+                        when(editor.step) {
+                            0 -> {
+                                val mm=editor.markerMm.toDoubleOrNull()
+                                if(marker.result?.detected!=true&&(editor.scale.size!=2||mm==null||!mm.isFinite()||mm<=0)) error="请完成尺度标定，或先保存照片。"
+                                else editor=editor.copy(step=1,mode=if(editor.points.isEmpty())"lesion" else "edit")
+                            }
+                            1 -> if(!ContourGeometry.isValid(editor.points)) {error="轮廓不足三个点、发生交叉或退化，请修正。";advanced=true}
+                                else {editor=editor.copy(confirmed=true,step=2,mode="reference");selected=null}
+                            else -> {
+                                val image=bitmap?:return@Button
+                                val normal=editor.reference
+                                if(normal==null){error="请点击病灶旁的正常皮肤参考点。";return@Button}
+                                if(!editor.confirmed||!ContourGeometry.isValid(editor.points)){error="请返回确认轮廓。";return@Button}
+                                val automatic=marker.result?.takeIf{it.detected}
+                                val calibration=if(automatic!=null) {
+                                    val refs=automatic.swatchRgb.map(::rgbToLab)
+                                    com.example.vitiligo.domain.model.CalibrationInfo("aruco-4x4-50-id-0",20.0,automatic.pixelsPerMm!!,refs,quality?.score?:0.0,automatic.swatchRgb,automatic.colorCorrection)
+                                } else {
+                                    val mm=editor.markerMm.toDoubleOrNull()
+                                    if(mm==null||!mm.isFinite()||mm<=0||editor.scale.size!=2){error="手动标定无效，请返回第一步。";return@Button}
+                                    val px=hypot((editor.scale[1].x-editor.scale[0].x).toDouble(),(editor.scale[1].y-editor.scale[0].y).toDouble())
+                                    val result=algorithms.calibration.analyze("manual-marker",mm,px)
+                                    if(result.isFailure){error="尺度无效，请重选标尺两端。";return@Button}
+                                    result.getOrThrow().copy(qualityScore=quality?.score?:0.0)
+                                }
+                                val polygon=editor.points.toList()
+                                val annotation=LesionAnnotation(polygon,image.width,image.height,editor.segmentationVersion,editor.edited)
+                                snapshot();calculating=true
+                                scope.launch {
+                                    try {
+                                        val analysis=withContext(Dispatchers.Default){algorithms.measurement.analyze(image,polygon,normal,calibration)}
+                                        if(!analysis.isValid)error=analysis.failureReason?:"本次分析未通过" else onAnalyze(calibration,analysis,imagePath,annotation)
+                                    } catch(e:kotlinx.coroutines.CancellationException){throw e
+                                    } catch(e:Exception){error="分析失败，草稿已保留：${e.message}"
+                                    } finally{calculating=false}
+                                }
+                            }
+                        }
+                    }){Text(when(editor.step){0->"下一步：检查轮廓";1->"确认轮廓，下一步";else->if(calculating)"正在计算…" else "计算并保存"})}
+                }
+                TextButton(onClick={if(!working){snapshot();onPhotoOnly()}},enabled=!working,modifier=Modifier.fillMaxWidth()){Text(if(referenceOnly)"保存为仅照片记录" else "暂不分析，先保存照片")}
+                TextButton(onClick=::leave,enabled=!working,modifier=Modifier.fillMaxWidth()){Text("保存草稿并退出")}
+            }
+        }
     }
 }
-
 private data class MarkerInspection(val finished: Boolean, val result: MarkerDetectionResult?)
-/** 撤销必须同时恢复轮廓来源，防止把自动结果误标成人工轮廓。 */
-private data class ContourSnapshot(val points: List<Offset>, val version: String?, val edited: Boolean)

@@ -47,9 +47,14 @@ private class CaptureHistoryViewModelFactory(private val app: VitiligoApplicatio
 fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null, onCapture: ((String) -> Unit)? = null) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val vm = viewModel<CaptureHistoryViewModel>(key = "history-$lesionId", factory = CaptureHistoryViewModelFactory(app, lesionId))
-    val records by vm.records.collectAsStateWithLifecycle()
+    val recordsState = vm.records.collectAsStateWithLifecycle()
+    // LazyColumn 的内容构建可能先于父级重组运行。必须在这里读取一次状态值，
+    // 让分支、排序、摘要、比较和列表项共同捕获同一份快照；不能在延迟 DSL 中
+    // 再读取委托状态，否则会出现“新列表非空、旧排序为空”并在 last() 处闪退。
+    val records = recordsState.value
     val bodySite by produceState("随访记录", lesionId) { value = app.lesions.get(lesionId)?.bodySite ?: "随访记录" }
     val chronological = remember(records) { records.sortedWith(compareBy<CaptureRecord> { it.capturedAt }.thenBy { it.id }) }
+    val latest = chronological.lastOrNull()
     var baselineId by rememberSaveable(lesionId) { mutableStateOf<String?>(null) }
     var comparisonId by rememberSaveable(lesionId) { mutableStateOf<String?>(null) }
     // 首次记录作为默认基线；新增记录不会覆盖用户已选的比较对象。
@@ -60,9 +65,8 @@ fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null, onCaptu
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { PageHeading("历史与趋势", "$bodySite · ${records.size} 次采集", onBack) }
         if (onCapture != null) item { Button(onClick = { onCapture(lesionId) }, modifier = Modifier.fillMaxWidth()) { Text("为此病灶再次拍照") } }
-        if (records.isEmpty()) item { EmptyState("等待第一份采集记录", "返回病灶并开始拍照，完成标定、勾画和保存后即可查看。") }
+        if (latest == null) item { EmptyState("等待第一份采集记录", "返回病灶并开始拍照，完成标定、勾画和保存后即可查看。") }
         else {
-            val latest = chronological.last()
             item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MetricCard("最近面积 · mm²", formatValue(latest.validAnalysis()?.areaMm2), Modifier.weight(1f))
                 MetricCard("综合色差 · ΔE", formatValue(latest.validAnalysis()?.colorDifference), Modifier.weight(1f))
@@ -103,6 +107,7 @@ fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null, onCaptu
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("标定比例 ${formatValue(record.calibration?.pixelsPerMm)} px/mm", style = MaterialTheme.typography.bodySmall)
                     Text("采集设备：${record.deviceModel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (record.deviceModel.startsWith("相册导入")) Text("相册分析副本 · 此记录时间为导入时间，未执行实时拍摄检查。", style = MaterialTheme.typography.bodySmall)
                     record.annotation?.let { annotation ->
                         Text("已保存轮廓 ${annotation.points.size} 点 · ${annotation.segmentationVersion ?: "人工轮廓"} · ${if (annotation.edited) "经过人工修正" else "人工确认"}", style = MaterialTheme.typography.bodySmall)
                     }

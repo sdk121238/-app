@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -86,7 +87,17 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
     } }
     val vm: CaptureSessionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "capture-$lesionId-${draftId ?: "new"}", factory = factory)
     val state by vm.state.collectAsState()
-    BackHandler { if (!state.busy) { if (state.completed != null) onBack() else vm.leave(onBack) } }
+    // 选择器注册在会话根部；相机预览移除和旋转不会丢掉返回结果的接收者。
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) vm.cancelPhotoSelection() else vm.importPhoto(uri)
+    }
+    val selectPhoto = {
+        if (vm.beginPhotoSelection()) {
+            try { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            catch (e: Exception) { vm.cancelPhotoSelection(); vm.reportError("无法打开图片选择器：${e.message}") }
+        }
+    }
+    BackHandler { if (!state.busy && !state.pickingPhoto) { if (state.completed != null) onBack() else vm.leave(onBack) } }
     if (state.busy) AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text("正在保存") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("请稍候，正在将照片或编辑内容写入本机。") }
     })
@@ -105,7 +116,7 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
                     key(draft.captureId) { CaptureReviewScreen(draft.imagePath, app.openCvReady,
                         onBack = { vm.leave(onBack) }, onRetake = vm::retake, initialEditorState = draft.editorState,
                         onEditorState = vm::editorChanged, referenceOnly = draft.referenceOnly,
-                        onPhotoOnly = vm::photoOnly, contextLabel = state.contextLabel,
+                        onPhotoOnly = vm::photoOnly, contextLabel = state.contextLabel, sourceNote = draft.qualityNote,
                         onAnalyze = { calibration, analysis, _, annotation -> vm.complete(calibration, analysis, annotation) }) }
                 }
                 state.pendingPhoto != null -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -113,11 +124,21 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
                     Button(onClick = vm::retryRegistration) { Text("重试登记照片") }
                 }
                 state.contextLabel.isBlank() -> OutlinedButton(onClick = onBack, modifier = Modifier.padding(20.dp)) { Text("返回病例") }
+                state.pickingPhoto -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("请从系统相册选择一张图片", style = MaterialTheme.typography.titleMedium)
+                    Text(state.contextLabel)
+                    Text("取消选择将返回拍摄页；选中的图片会复制到本机并进入分析复核。")
+                }
+                state.busy && !state.takingPhoto -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("正在导入图片，请稍候…")
+                }
                 else -> CameraCaptureScreen(app.openCvReady,
                     onCaptured = { path, device -> vm.captured(path, device, false) },
                     onCameraError = vm::reportError,
                     onBack = { vm.leave(onBack) }, referencePath = state.referencePath, contextLabel = state.contextLabel,
                     sessionBusy = state.busy, onCaptureStarted = { vm.beginCapture() },
+                    onImportPhoto = selectPhoto,
                     onReferenceCaptured = { path, device -> vm.captured(path, device, true) })
             }
         }
@@ -128,7 +149,8 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
 @Composable
 private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack: () -> Unit, onRetake: () -> Unit,
     initialEditorState: String?, onEditorState: (String) -> Unit, referenceOnly: Boolean, onPhotoOnly: () -> Unit,
-    contextLabel: String, onAnalyze: (com.example.vitiligo.domain.model.CalibrationInfo, com.example.vitiligo.domain.model.AnalysisResult, String, LesionAnnotation) -> Unit) {
+    contextLabel: String, sourceNote: String? = null,
+    onAnalyze: (com.example.vitiligo.domain.model.CalibrationInfo, com.example.vitiligo.domain.model.AnalysisResult, String, LesionAnnotation) -> Unit) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val algorithms = app.algorithms
     val scope = rememberCoroutineScope()
@@ -183,6 +205,7 @@ private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack:
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             PageHeading(if (referenceOnly) "保留参考照片" else "照片复核", contextLabel, ::leave)
             Text("照片已保留为草稿；退出时会保存编辑进度。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            sourceNote?.let { InfoCard("图片来源与采集说明", it) }
             if (referenceOnly) InfoCard("仅照片记录", "本次使用参考拍摄模式，不生成面积或色差。可保存照片，或重新进行标准拍摄。")
             else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -258,7 +281,7 @@ private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack:
                 Text("轮廓已确认；保存后可在历史记录中查看本次分析。",style=MaterialTheme.typography.bodyMedium)
             }
             error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
-            OutlinedButton(onClick={if(!working){snapshot();onRetake()}},enabled=!working,modifier=Modifier.fillMaxWidth()){Text("重新拍照（保留当前草稿）")}
+            OutlinedButton(onClick={if(!working){snapshot();onRetake()}},enabled=!working,modifier=Modifier.fillMaxWidth()){Text("重新拍照或选图（保留当前草稿）")}
         }
         Surface(shadowElevation=4.dp) {
             Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {

@@ -14,6 +14,12 @@ V1.3 已移除外接相机 SDK，仅使用手机 CameraX。每次 APK 构建会�
 
 V1.4 优化离线随访：持久草稿、三步复核、首页快捷复拍、上次照片构图参考，以及历史任意两次比较。详见 [随访流程说明](docs/followup-flow-guide.md)。
 
+V1.5 增加相册图片导入分析：进入采集页选择“相册”，无需现场拍照或相机授权，复用标定、轮廓修正与分析保存。详见 [相册导入说明](docs/gallery-import-guide.md)。
+
+V1.5.1 修复“查看历史与趋势”在记录异步加载时的闪退，统一列表与排序结果的数据快照。详见 [修复与回归说明](docs/history-crash-fix-1.5.1.md)。
+
+V1.5.2 扩大拍摄预览，合并顶部工具栏和底部按钮，把构图及质控详情移至弹窗。详见 [取景界面说明](docs/camera-preview-guide.md)。
+
 使用 Android Studio 打开项目根目录，等待 Gradle 同步后运行 `app`。需要 Android SDK 35、JDK 17 和网络可用的 Gradle 依赖缓存。
 
 

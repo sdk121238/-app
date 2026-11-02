@@ -20,8 +20,8 @@ android {
         applicationId = "com.example.vitiligo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.5.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // 手机版本只携带 arm64 OpenCV，控制 APK 体积。
@@ -49,6 +49,8 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
+    // 跨 Android 版本读取 JPEG/PNG/WebP 等图片方向，避免平台旧实现丢失镜像/旋转。
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")

@@ -7,5 +7,8 @@
 - `superpowers/`：设计规格与任务计划记录。
 - `v1-data-format.md`：V1 本地数据字段和未来后端 DTO 的扩展边界。
 - `project-directory-guide.md`：项目全部可维护文件夹的集中导航索引。
+- `gallery-import-guide.md`：相册导入入口、标定与分析步骤、本地副本策略及设备验证范围。
+- `history-crash-fix-1.5.1.md`：历史页异步数据快照闪退的复现堆栈、修复原理和设备回归结果。
+- `camera-preview-guide.md`：扩大取景画面后的工具栏、构图及质控入口和布局验证范围。
 
 功能或数据库结构发生变化时，应同步更新对应规格、计划或数据格式说明，避免文档仍描述旧实现。

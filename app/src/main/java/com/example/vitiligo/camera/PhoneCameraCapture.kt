@@ -38,12 +38,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clipToBounds
 import androidx.core.content.ContextCompat
 import com.example.vitiligo.VitiligoApplication
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -67,6 +66,7 @@ fun CameraCaptureScreen(
     onReferenceCaptured: ((String, String) -> Unit)? = null,
     sessionBusy: Boolean = false,
     onCaptureStarted: () -> Boolean = { true },
+    onImportPhoto: (() -> Unit)? = null,
 ) {
     val screenActive = remember { AtomicBoolean(true) }
     var captureBusy by remember { mutableStateOf(false) }
@@ -84,6 +84,7 @@ fun CameraCaptureScreen(
     val currentCaptureStarted by rememberUpdatedState(onCaptureStarted)
     var ghostEnabled by rememberSaveable(referencePath) { mutableStateOf(true) }
     var ghostAlpha by rememberSaveable { mutableFloatStateOf(0.3f) }
+    var showGhostSettings by rememberSaveable { mutableStateOf(false) }
     // 原图只在 IO 线程按尺寸采样；路径变化时不展示上一张照片。
     val reference by produceState<Pair<String, Bitmap?>?>(null, referencePath) {
         value = null
@@ -96,33 +97,19 @@ fun CameraCaptureScreen(
     BackHandler { if (!captureBusy && !sessionBusy) leaveScreen() }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Surface(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = leaveScreen, enabled = !captureBusy && !sessionBusy) { Text("返回病灶") }
-                Column(Modifier.weight(1f).padding(8.dp)) {
-                    Text("手机相机", style = MaterialTheme.typography.titleMedium)
-                    if (contextLabel.isNotBlank()) Text(contextLabel, style = MaterialTheme.typography.bodySmall)
+            // 相册、构图与返回共用一行；长病例名称省略显示，不向下挤占取景区域。
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = leaveScreen, enabled = !captureBusy && !sessionBusy) { Text("返回") }
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text("拍照采集", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    if (contextLabel.isNotBlank()) Text(contextLabel, style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-        }
-        if (!referencePath.isNullOrBlank()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("上次照片叠加", Modifier.weight(1f))
-                    Switch(checked = ghostEnabled, onCheckedChange = { ghostEnabled = it }, enabled = ghostBitmap != null)
+                if (!referencePath.isNullOrBlank()) {
+                    TextButton(onClick = { showGhostSettings = true }, enabled = !captureBusy && !sessionBusy) { Text("构图") }
                 }
-                Text(
-                    when {
-                        reference?.first != referencePath -> "正在加载上次照片…"
-                        ghostBitmap == null -> "上次照片无法读取，请按实时画面构图"
-                        else -> "仅作构图视觉引导，不代表配准或定量分析结果"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (ghostEnabled && ghostBitmap != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("叠加不透明度 ${(ghostAlpha * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                        Slider(value = ghostAlpha, onValueChange = { ghostAlpha = it }, valueRange = 0.1f..0.7f, modifier = Modifier.weight(1f).padding(start = 12.dp))
-                    }
+                if (onImportPhoto != null) {
+                    TextButton(onClick = onImportPhoto, enabled = !captureBusy && !sessionBusy) { Text("相册") }
                 }
             }
         }
@@ -144,6 +131,30 @@ fun CameraCaptureScreen(
             )
         }
     }
+    // 参考图设置不再常驻预览上方；弹窗开关不会改变 PreviewView 的尺寸或坐标映射。
+    if (showGhostSettings) AlertDialog(
+        onDismissRequest = { showGhostSettings = false },
+        title = { Text("复拍构图参考") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("将上次照片半透明叠加，帮助重复构图；不会写入本次原图，也不代表精确配准。")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("上次照片叠加", Modifier.weight(1f))
+                    Switch(checked = ghostEnabled, onCheckedChange = { ghostEnabled = it }, enabled = ghostBitmap != null)
+                }
+                Text(when {
+                    reference?.first != referencePath -> "正在加载上次照片…"
+                    ghostBitmap == null -> "上次照片无法读取，请按实时画面构图"
+                    else -> "参考图已加载"
+                })
+                if (ghostEnabled && ghostBitmap != null) {
+                    Text("叠加不透明度 ${(ghostAlpha * 100).toInt()}%")
+                    Slider(value = ghostAlpha, onValueChange = { ghostAlpha = it }, valueRange = 0.1f..0.7f)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showGhostSettings = false }) { Text("返回取景") } },
+    )
 }
 
 /** 手机相机采集：实时门控、坐标映射及生命周期释放。 */
@@ -200,6 +211,13 @@ private fun CameraXCaptureScreen(
     // 界面快门状态要求报告新鲜、质量门控通过且拍照用例已创建；点击回调会再次校验报告时效。
     val cameraReady = granted && imageCapture != null && cameraError == null
     val shutterReady = fresh && currentReport?.canCapture == true && cameraReady && !captureBusy
+    val guidance = when {
+        captureBusy -> "正在保存照片，请稍候…"
+        cameraError != null -> cameraError ?: "相机不可用"
+        currentReport == null -> if (openCvReady) "正在启动相机并检测画面…" else "OpenCV 未就绪，实时质量提示不可用"
+        fresh -> currentReport.guidance
+        else -> "实时检测状态已过期，请等待相机恢复分析。"
+    }
     // 两个入口共用原子锁，连点和确认弹窗都不能绕过正在拍摄的状态。
     fun takePhoto(referenceOnly: Boolean) {
         if (!cameraScreenActive.get() || !screenActive.get() || !cameraReady || captureInFlight.get()) return
@@ -251,7 +269,8 @@ private fun CameraXCaptureScreen(
             Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, Modifier.padding(horizontal = 20.dp)) { Text("允许相机权限") }
             OutlinedButton(onClick = onBack, enabled = !captureBusy, modifier = Modifier.padding(20.dp)) { Text("返回") }
         } else {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(18.dp)).clipToBounds()) {
+            // 预览占用工具栏和紧凑操作栏之外的全部空间，去掉四周留白和圆角裁剪。
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 AndroidView(factory = { viewContext ->
                     PreviewView(viewContext).apply {
                         implementationMode = ImplementationMode.COMPATIBLE
@@ -350,52 +369,52 @@ private fun CameraXCaptureScreen(
                     }
                 }
             }
-            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        when {
-                            captureBusy -> "正在保存照片，请稍候…"
-                            currentReport == null -> if (openCvReady) "正在启动相机并检测画面…" else "OpenCV 未就绪，实时质量提示不可用"
-                            fresh -> currentReport.guidance
-                            else -> "实时检测状态已过期，请等待相机恢复分析。"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (fresh || currentReport == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                    )
-                    TextButton(onClick = { showAdvancedQc = !showAdvancedQc }) {
-                        Text(if (showAdvancedQc) "收起高级质控" else "展开高级质控")
+            Surface(shadowElevation = 4.dp) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    // 关键原因仍然可见，完整内容放进弹窗，不随质控展开而挤小画面。
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(guidance, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = if (cameraError != null || (!fresh && currentReport != null)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        TextButton(onClick = { showAdvancedQc = true }, enabled = !captureBusy) { Text("详情") }
                     }
-                    if (showAdvancedQc) {
-                        if (currentReport != null && fresh) {
-                            if (currentReport.markerId != null) {
-                                Text("标定贴占比 ${currentReport.targetSizeRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}% · 透视对称度 ${currentReport.perspectiveRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}%")
-                                Text("参考色块：${if (currentReport.referenceBlocksVisible == true) "可见" else "未通过"} · 灰阶对比 ${currentReport.referenceBlockContrast?.let { "%.1f".format(it) } ?: "—"}")
-                            } else {
-                                Text("未检测到标定贴：距离、角度、面积尺度和颜色校正不可用。", color = MaterialTheme.colorScheme.tertiary)
-                            }
-                            Text("画面曝光 ${(currentReport.meanExposure?.times(100))?.toInt() ?: 0}% · 高光裁切 ${(currentReport.clippedPixelRatio?.times(100))?.toInt() ?: 0}% · 清晰度 ${"%.1f".format(currentReport.sharpness ?: 0.0)}")
-                            Text("拍摄提示为工程参考，需在目标手机上验证。", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            Text("暂无有效的实时质控数据", style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { takePhoto(referenceOnly = false) }, enabled = shutterReady,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Text(if (captureBusy) "正在保存…" else "拍照")
+                        }
+                        if (onReferenceCaptured != null) {
+                            OutlinedButton(
+                                onClick = { if (cameraReady && !captureInFlight.get()) showReferenceConfirmation = true },
+                                enabled = cameraReady && !captureBusy,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) { Text("仅保存参考") }
                         }
                     }
                 }
             }
-            cameraError?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
-            Button(
-                onClick = { takePhoto(referenceOnly = false) },
-                enabled = shutterReady,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            ) { Text(if (captureBusy) "正在保存…" else if (shutterReady) "条件合格 · 拍照" else "等待曝光、清晰度和稳定性检查") }
-            if (onReferenceCaptured != null) {
-                OutlinedButton(
-                    onClick = { if (cameraReady && !captureInFlight.get()) showReferenceConfirmation = true },
-                    enabled = cameraReady && !captureBusy,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
-                ) { Text("仅保存参考照片") }
-            }
         }
     }
+    if (showAdvancedQc) AlertDialog(
+        onDismissRequest = { showAdvancedQc = false },
+        title = { Text("拍摄检查详情") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(guidance)
+                if (currentReport != null && fresh) {
+                    if (currentReport.markerId != null) {
+                        Text("标定贴占比 ${currentReport.targetSizeRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}% · 透视对称度 ${currentReport.perspectiveRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}%")
+                        Text("参考色块：${if (currentReport.referenceBlocksVisible == true) "可见" else "未通过"} · 灰阶对比 ${currentReport.referenceBlockContrast?.let { "%.1f".format(it) } ?: "—"}")
+                    } else {
+                        Text("未检测到标定贴：距离、角度、面积尺度和颜色校正不可用。", color = MaterialTheme.colorScheme.tertiary)
+                    }
+                    Text("画面曝光 ${(currentReport.meanExposure?.times(100))?.toInt() ?: 0}% · 高光裁切 ${(currentReport.clippedPixelRatio?.times(100))?.toInt() ?: 0}% · 清晰度 ${"%.1f".format(currentReport.sharpness ?: 0.0)}")
+                    Text("拍摄提示为工程参考，需在目标手机上验证。", style = MaterialTheme.typography.bodySmall)
+                } else Text("暂无有效的实时质控数据", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { showAdvancedQc = false }) { Text("返回取景") } },
+    )
     if (showReferenceConfirmation && onReferenceCaptured != null) {
         AlertDialog(
             onDismissRequest = { showReferenceConfirmation = false },

@@ -4,9 +4,11 @@
 
 ## 文件
 
-- `PhoneCameraCapture.kt`：手机预览、质量提示、复拍参考层与标准/参考拍摄入口。
+- `PhoneCameraCapture.kt`：手机大画面预览、紧凑工具栏与并排快门；质控详情和复拍参考层设置通过弹窗查看，保留标准/参考拍摄入口。
 - `CaptureSessionViewModel.kt`：跨旋转的拍摄/登记状态、草稿自动保存与提交协调。
 - `EditorDraftSnapshot.kt`：轮廓、尺度、正常皮肤点与步骤的可持久化编解码。
+- `GalleryPhotoImporter.kt`：把系统选择器 URI 复制为私有 PNG 分析副本，校验类型、读取 EXIF 方向、限制解码内存并统一 sRGB；不修改用户相册。
+- `GalleryImportPolicy.kt`：与 Android 无关的采样限制、八方向映射、受限文件复制与临时文件清理，供 JVM 单元测试验证。
 
 - `CameraCapture.kt`：CameraX 预览和拍照；将照片写入应用私有目录；支持病灶轮廓点选、手动比例尺和正常皮肤参考点；调用自动标定与分析，并触发离线保存。
 - `ArUcoCalibration.kt`：用 OpenCV 检测标准标记，读取角点、计算 px/mm，透视校正参考块区域，估算逐通道颜色修正参数。

@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 本应用只请求拍摄所需的相机权限；患者资料和照片保存在应用私有目录。 -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- 内置摄像头为可选硬件：无镜头设备仍可浏览已有病例。 -->
+    <!-- 内置摄像头为可选硬件：无镜头设备仍可导入相册图片、分析和浏览病例。 -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 

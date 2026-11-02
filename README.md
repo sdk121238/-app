@@ -12,7 +12,7 @@ V1.2 增加传统算法轮廓建议、种子引导分割、人工顶点修正与
 
 使用 Android Studio 打开项目根目录，等待 Gradle 同步后运行 `app`。需要 Android SDK 35、JDK 17 和网络可用的 Gradle 依赖缓存。
 
-首次从 Git 克隆时，需要初始化 Orbbec 子模块并应用项目兼容补丁，步骤见 [SDK 恢复说明](patches/README.md)。已有开发目录无需重复应用补丁。
+首次从 Git 克隆时，需要初始化 Orbbec 子模块，步骤见 [SDK 恢复说明](patches/README.md)。固定的 SDK 版本已包含兼容修改，无需重复应用补丁。
 
 命令行验证：
 

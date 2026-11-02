@@ -5,8 +5,6 @@
 ## 文件
 
 - `CameraCapture.kt`：CameraX 预览和拍照；将照片写入应用私有目录；支持病灶轮廓点选、手动比例尺和正常皮肤参考点；调用自动标定与分析，并触发离线保存。
-- `CameraSource.kt`：定义设备来源标识及厂商采集适配器的统一状态/帧/生命周期接口。
-- `OrbbecCameraController.kt`：封装官方 Orbbec SDK 的 USB 设备监听、彩色帧处理、原生帧释放和错误状态。
 - `ArUcoCalibration.kt`：用 OpenCV 检测标准标记，读取角点、计算 px/mm，透视校正参考块区域，估算逐通道颜色修正参数。
 - `ImageQuality.kt`：从图像采样估算曝光、边缘细节和质量提示。属于启发式提示，不是临床质量判定。
 

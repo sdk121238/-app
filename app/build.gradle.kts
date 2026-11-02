@@ -1,3 +1,8 @@
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.nio.file.Files
+import com.android.build.api.artifact.SingleArtifact
+
 plugins {
     // Android 应用、Kotlin/Compose 编译与 Room 注解处理器。
     id("com.android.application")
@@ -15,11 +20,11 @@ android {
         applicationId = "com.example.vitiligo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
-        // Gemini 215 官方 Android Wrapper 提供 arm64 原生库；只携带该 ABI 避免 APK 额外打包 32 位 SDK。
+        // 手机版本只携带 arm64 OpenCV，控制 APK 体积。
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -30,11 +35,7 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        // OpenCV 与 Orbbec JNI 都携带同名 C++ 运行时；APK 只保留一份 arm64 运行时库。
-        jniLibs.pickFirsts += "lib/arm64-v8a/libc++_shared.so"
     }
-    // 忽略无用的 32 位扩展和固件升级器资源；当前应用只启用 arm64 彩色采集，不包含升级功能。
-    androidResources { ignoreAssetsPattern += ":!armeabi-v7a:!firmwareupdater" }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -44,8 +45,6 @@ android {
 }
 
 dependencies {
-    // Orbbec 相机是可选设备源；手机 CameraX 路径仍然保留为默认实现。
-    implementation(project(":orbbec-sdk"))
     // Compose UI 与导航。
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.core:core-ktx:1.15.0")
@@ -75,4 +74,34 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// 对每个 APK 构建变体自动归档，涵盖 Debug、Release 及后续新增变体。
+// 不声明可复用输出：每次 assemble 都保存一份独立文件，复制禁止替换已有文件。
+androidComponents.onVariants { variant ->
+    val capitalized = variant.name.replaceFirstChar { it.uppercase() }
+    val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
+    val version = android.defaultConfig.versionName
+    val archiveApk = tasks.register("archive${capitalized}Apk") {
+        group = "distribution"
+        description = "保存 ${variant.name} 的独立版本 APK"
+        onlyIf {
+            val packaging = tasks.findByName("package$capitalized")?.state
+            packaging != null && packaging.executed && packaging.failure == null && !packaging.noSource
+        }
+        doLast {
+            val sources = apkDirectory.get().asFile.walkTopDown().filter { it.isFile && it.extension == "apk" }.toList()
+            check(sources.isNotEmpty()) { "没有找到本次构建的 APK" }
+            val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
+            val directory = rootProject.layout.projectDirectory.dir("output").asFile.apply { mkdirs() }
+            sources.forEachIndexed { index, source ->
+                val unsigned = if (source.name.contains("unsigned")) "-unsigned" else ""
+                val name = "vitiligo-v$version-phone-arm64-${variant.name}$unsigned-$stamp-${index+1}.apk"
+                val destination = directory.resolve(name)
+                Files.copy(source.toPath(), destination.toPath())
+                logger.lifecycle("已保留版本安装包：${destination.absolutePath}")
+            }
+        }
+    }
+    tasks.matching { it.name == "assemble$capitalized" }.configureEach { finalizedBy(archiveApk) }
 }

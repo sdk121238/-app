@@ -53,7 +53,6 @@ captures/
 key.properties
 keystore.properties
 
-# Orbbec SDK 是 settings.gradle.kts 引用的必需子模块，不在此忽略。
 # Gradle Wrapper JAR、源码、文档及 SDK 所需的原生库也应保留。
 
 # Google Services (如果包含敏感信息可以忽略)

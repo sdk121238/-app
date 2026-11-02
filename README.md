@@ -4,15 +4,16 @@
 
 当前包含患者/病灶管理、CameraX 拍照、应用私有目录保存、标定贴基础校验、2D 面积与 Lab 颜色分析接口、历史数据模型和待上传队列。V1 不依赖网络，也不实现 Wood 光源、3D 或多光谱。
 
-V1.1 使用统一的紫色原生 Compose 界面，提供患者搜索/删除、独立的手机或 Orbbec 相机选择、照片复核和历史趋势。使用入口与改版说明见 [界面使用说明](docs/ui-refresh-guide.md)。
+V1.1 使用统一的紫色原生 Compose 界面，提供患者搜索/删除、手机相机拍照、照片复核和历史趋势。使用入口与改版说明见 [界面使用说明](docs/ui-refresh-guide.md)。
 
 V1.2 增加传统算法轮廓建议、种子引导分割、人工顶点修正与确认、轮廓留档，以及历史 ORB/RANSAC 平面叠加。算法通过集中容器按接口替换，详见 [算法功能使用说明](docs/algorithms-guide.md)。
+
+V1.3 已移除外接相机 SDK，仅使用手机 CameraX。每次 APK 构建会在 `output/` 导出带版本、构建类型、架构和毫秒时间戳的独立安装包，保留旧包，详见 [V1.3 说明](docs/release-1.3-phone-only.md)。
 
 ## 打开与构建
 
 使用 Android Studio 打开项目根目录，等待 Gradle 同步后运行 `app`。需要 Android SDK 35、JDK 17 和网络可用的 Gradle 依赖缓存。
 
-首次从 Git 克隆时，需要初始化 Orbbec 子模块，步骤见 [SDK 恢复说明](patches/README.md)。固定的 SDK 版本已包含兼容修改，无需重复应用补丁。
 
 命令行验证：
 

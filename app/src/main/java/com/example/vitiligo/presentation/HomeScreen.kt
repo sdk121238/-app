@@ -47,7 +47,7 @@ fun HomeScreen(onPatients: () -> Unit, onUploadQueue: () -> Unit, onCalibrationT
         HomeEntry("患者档案", "管理患者、病灶与历史记录", Glyph.PATIENT, onPatients)
         HomeEntry("标定贴与拍摄指导", "生成实际尺寸 PDF，了解标准拍摄方法", Glyph.TARGET, onCalibrationTarget)
         HomeEntry("本地记录与待上传任务", "查看已保存记录的队列状态", Glyph.TASKS, onUploadQueue)
-        InfoCard("第一次使用", "先创建患者，再添加病灶。拍摄前可选择手机相机或 Orbbec Gemini；分析完成后保存到本机。")
+        InfoCard("第一次使用", "先创建患者，再添加病灶。使用手机相机拍照；分析完成后保存到本机。")
         Text("V${BuildConfig.VERSION_NAME} · 离线版本，数据保存在本机。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

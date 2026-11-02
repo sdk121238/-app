@@ -1,6 +1,6 @@
 # Orbbec SDK 版本与兼容补丁
 
-主仓库通过 `.gitmodules` 使用同一远端仓库中的 `vendor/orbbec-android-v2` 专用分支保存 SDK 兼容版本。该分支独立保留 SDK 的历史，不合并到 App 主分支的代码目录中。
+主仓库统一使用 `master` 分支。Orbbec SDK 兼容版本保存在同一远端仓库的固定标签 `orbbec-sdk-v2.0.6-project` 下，子模块仍由主仓库记录的提交号固定，不依赖额外开发分支。
 
 当前主仓库固定的 SDK 提交为 `9fccdc5041f1f76c876d20b78d7f18f2cc4a8a14`，已包含项目必需的三处兼容修改。上游来源为 Orbbec 官方 Android Wrapper v2.0.6，对应上游提交 `b7252b7ae2d648d30f8d77c6caf7f14f6b1df816`；原始镜像地址为 https://gitee.com/orbbecdeveloper/OrbbecSDK-Android-Wrapper.git 。
 
@@ -17,7 +17,7 @@ git submodule sync --recursive
 git submodule update --init --recursive
 ```
 
-Git 使用主仓库记录的确切提交，不会自动追随 SDK 分支最新版本。固定提交已包含兼容修改，随后配置本机 SDK 路径并同步 Gradle 即可。
+Git 使用主仓库记录的确切提交，固定标签保证 SDK 提交在远端可获取。固定提交已包含兼容修改，随后配置本机 SDK 路径并同步 Gradle 即可。请使用上方固定版本的初始化命令，不使用 `git submodule update --remote` 跟随主仓库分支。
 
 ## 补丁用途
 
@@ -36,4 +36,4 @@ git -C .orbbec-android-v2 apply --check ../patches/orbbec-android-wrapper-v2.0.6
 git -C .orbbec-android-v2 apply ../patches/orbbec-android-wrapper-v2.0.6.patch
 ```
 
-今后修改 SDK 时，应将 SDK 提交同步到自己的 `vendor/orbbec-android-v2` 分支，再更新主仓库的子模块指针和必要补丁。不要把项目兼容提交推向无写权限的官方上游仓库。
+今后修改 SDK 时，应将新 SDK 提交保存在自己的新版本标签下，再更新 `master` 的子模块指针、标签说明和必要补丁。已经发布的版本标签保持不变，不覆盖旧标签。不要把项目兼容提交推向无写权限的官方上游仓库。

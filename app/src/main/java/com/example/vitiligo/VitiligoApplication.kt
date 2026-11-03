@@ -27,6 +27,10 @@ class VitiligoApplication : Application() {
             .build()
     }
     val patients by lazy { RoomPatientRepository(database.patients()) }
+    /** 认证装配点：后续替换为后端 Repository，病例/采集页面无需复制。 */
+    val auth: com.example.vitiligo.domain.auth.AuthRepository by lazy {
+        com.example.vitiligo.data.auth.OfflineAuthRepository(com.example.vitiligo.data.auth.PreferencesOfflineSessionStore(this))
+    }
     val lesions by lazy { RoomLesionRepository(database.lesions()) }
     val captures by lazy { RoomCaptureRepository(database.captures()) }
     val uploads by lazy { RoomUploadQueueRepository(database.uploads()) }

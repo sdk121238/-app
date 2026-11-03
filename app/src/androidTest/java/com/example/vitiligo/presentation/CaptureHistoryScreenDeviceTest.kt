@@ -29,6 +29,7 @@ class CaptureHistoryScreenDeviceTest {
 
     private fun seed(recordCount: Int) {
         runBlocking {
+            app.auth.continueOffline() // 历史回归明确通过离线入口准备会话。
             app.patients.save(Patient(patientId, patientName, createdAt = System.currentTimeMillis()))
             app.lesions.save(Lesion(lesionId, patientId, "左手背", createdAt = 1))
             val image = File.createTempFile("history-test", ".png", app.cacheDir).also { photo = it }

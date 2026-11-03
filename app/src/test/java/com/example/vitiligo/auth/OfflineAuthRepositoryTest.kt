@@ -1,0 +1,78 @@
+package com.example.vitiligo.auth
+
+import com.example.vitiligo.domain.auth.*
+import com.example.vitiligo.data.auth.OfflineAuthRepository
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import org.junit.Assert.*
+import org.junit.Test
+
+/** 使用真实 Repository 与内存持久层验证登录生命周期，不依赖 Android 或网络。 */
+class OfflineAuthRepositoryTest {
+    private class Store : OfflineSessionStore {
+        var saved: AuthSession? = null
+        var fail = false
+        override fun load() = saved
+        override suspend fun save(session: AuthSession?) { if (fail) error("磁盘失败"); saved = session }
+    }
+    @Test fun loginAcceptsEmptyPasswordAndPersistsOnlyUnverifiedProfile() = runTest {
+        val store = Store(); val repo = OfflineAuthRepository(store)
+        repo.login(LoginRequest("  doctor01  ", "secret", AccountRole.HOSPITAL_STAFF))
+        val session = requireNotNull(repo.session.value)
+        assertTrue(session.offline)
+        assertEquals("doctor01", session.profile.account)
+        assertEquals(AccountRole.HOSPITAL_STAFF, session.profile.role)
+        assertTrue(session.profile.permissions.isEmpty())
+        assertFalse(session.toString().contains("secret"))
+        assertEquals(session, OfflineAuthRepository(store).session.value)
+        repo.login(LoginRequest("patient", ""))
+        assertEquals(AccountRole.PATIENT, repo.session.value?.profile?.role)
+    }
+    @Test fun guestRefreshAndLogoutHaveNoNetworkOrDataDeletion() = runTest {
+        val store = Store(); val repo = OfflineAuthRepository(store)
+        repo.continueOffline(); val guest = repo.session.value
+        assertEquals(AccountRole.GUEST, guest?.profile?.role)
+        repo.refreshSession(); assertEquals(guest, repo.session.value)
+        repo.logout(); assertNull(repo.session.value); assertNull(OfflineAuthRepository(store).session.value)
+    }
+    @Test fun failedPersistenceDoesNotClaimLoginOrLogoutSuccess() = runTest {
+        val store = Store(); val repo = OfflineAuthRepository(store)
+        store.fail = true
+        try { repo.continueOffline(); fail() } catch (_: IllegalStateException) { }
+        assertNull(repo.session.value)
+        store.fail = false; repo.continueOffline(); val before = repo.session.value
+        store.fail = true
+        try { repo.logout(); fail() } catch (_: IllegalStateException) { }
+        assertEquals(before, repo.session.value)
+    }
+    @Test fun onlineStoredSessionIsNotRestoredAsOfflineIdentity() {
+        val store = Store()
+        store.saved = AuthSession("id", AccountProfile("id", "a", "A", AccountRole.PATIENT), false, 1)
+        assertNull(OfflineAuthRepository(store).session.value)
+    }
+    @Test fun requestAndServerResponseDoNotPrintSecrets() {
+        assertFalse(LoginRequest("a", "secret").toString().contains("secret"))
+        val profile = AccountProfile("id", "a", "A", AccountRole.PATIENT)
+        assertFalse(AuthenticationResponse(profile, "access-secret", "refresh-secret", 1).toString().contains("secret"))
+    }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun cancellingLogoutAfterDiskWriteStillPublishesLoggedOutState() = runTest {
+        val started = CompletableDeferred<Unit>(); val finish = CompletableDeferred<Unit>()
+        val store = object : OfflineSessionStore {
+            var saved: AuthSession? = null
+            override fun load() = saved
+            override suspend fun save(session: AuthSession?) {
+                saved = session
+                if(session == null) { started.complete(Unit); finish.await() }
+            }
+        }
+        val repo = OfflineAuthRepository(store); repo.continueOffline()
+        val operation = launch { repo.logout() }
+        runCurrent(); started.await()
+        operation.cancel(); finish.complete(Unit); operation.join()
+        assertNull(store.saved)
+        assertNull(repo.session.value)
+    }
+}

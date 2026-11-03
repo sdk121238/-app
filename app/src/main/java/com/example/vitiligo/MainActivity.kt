@@ -30,12 +30,23 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun VitiligoApp() {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as VitiligoApplication
+    val session by app.auth.session.collectAsState()
+    val current = session
+    if (current == null) VitiligoTheme { com.example.vitiligo.presentation.auth.LoginScreen() }
+    else key(current.sessionId) { AuthenticatedApp(current) }
+}
+
+/** 会话改变时销毁整棵导航树，退出后不能通过系统返回重进旧账号页面。 */
+@Composable
+private fun AuthenticatedApp(session: com.example.vitiligo.domain.auth.AuthSession) {
     VitiligoTheme {
         val navController = rememberNavController()
         val entry by navController.currentBackStackEntryAsState()
         val route = entry?.destination?.route ?: "home"
         val inCapture = route.startsWith("capture/")
         val selected = when {
+            route == "account" -> "account"
             route == "uploads" -> "uploads"
             route == "patients" || route.startsWith("patient/") || route.startsWith("history/") -> "patients"
             else -> "home"
@@ -58,7 +69,7 @@ fun VitiligoApp() {
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (!inCapture) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    listOf(Triple("home", "首页", Glyph.HOME), Triple("patients", "患者", Glyph.PATIENT), Triple("uploads", "数据管理", Glyph.TASKS)).forEach { (destination, label, glyph) ->
+                    listOf(Triple("home", "首页", Glyph.HOME), Triple("patients", "患者", Glyph.PATIENT), Triple("uploads", "数据管理", Glyph.TASKS), Triple("account", "我的", Glyph.PATIENT)).forEach { (destination, label, glyph) ->
                         NavigationBarItem(selected = selected == destination, onClick = { navigateTop(destination) },
                             icon = { AppGlyph(glyph, tint = if (selected == destination) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }, label = { Text(label) })
                     }
@@ -84,6 +95,7 @@ fun VitiligoApp() {
                 }
                 composable("drafts") { DraftsScreen(onResume = { lesionId, draftId -> openCapture(lesionId, draftId) }, onBack = { navController.popBackStack() }) }
                 composable("uploads") { UploadQueueScreen() }
+                composable("account") { com.example.vitiligo.presentation.auth.AccountScreen(session) }
                 composable("history/{lesionId}") { backStack -> CaptureHistoryScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() }, onCapture = { openCapture(it) }) }
                 composable("sticker") { CalibrationStickerScreen(onBack = { navController.popBackStack() }) }
             }

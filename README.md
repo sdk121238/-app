@@ -1,5 +1,9 @@
 # 白癜风数字化采集平台 V1
 
+后端开发资料：[完整接口与数据存储设计](docs/backend/README.md) · [逐项接口清单](docs/backend/api-catalog.md) · [OpenAPI 定义](docs/backend/backend-v1.openapi.json)。这些是建议合同，当前 App 仍为离线版本。
+
+V1.6.0 增加离线登录、患者/医院身份展示、“我的”账号及退出功能，并预留后端认证接口。当前密码不验证，角色不构成授权，各身份共用本机数据。详见 [认证接口对接文档](docs/auth-api-contract.md)。
+
 原生 Android Kotlin 的离线优先 V1：手机 + 标定贴 + App。
 
 当前包含患者/病灶管理、CameraX 拍照、应用私有目录保存、标定贴基础校验、2D 面积与 Lab 颜色分析接口、历史数据模型和待上传队列。V1 不依赖网络，也不实现 Wood 光源、3D 或多光谱。

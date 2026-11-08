@@ -11,6 +11,7 @@ class CaptureDraftRecordConsistencyJvmTest {
     private val analysis = AnalysisResult(12.0, LabColor(50.0, 1.0, 2.0), 3.0)
     private val annotation = LesionAnnotation(listOf(ImagePoint(0f, 0f), ImagePoint(10f, 0f), ImagePoint(0f, 10f)), 10, 10, "v1", true)
 
+    /** 验证草稿完成后保留身份、照片、时间及分析快照。 */
     @Test fun completedRecordKeepsIdentityPhotoTimeAndAnalysisSnapshot() {
         val result = draft.completedRecord(calibration, analysis, annotation).toDomain()
         assertEquals(draft.captureId, result.id)
@@ -24,6 +25,7 @@ class CaptureDraftRecordConsistencyJvmTest {
         assertEquals(SyncStatus.PENDING, result.syncStatus)
     }
 
+    /** 验证仅照片记录不携带定量结果，并保留参考用途说明。 */
     @Test fun photoOnlyRecordHasNoQuantitativeValuesAndPersistsReferenceReason() {
         val result = draft.copy(referenceOnly = true, qualityNote = "反光严重").photoOnlyRecord().toDomain()
         assertEquals(draft.captureId, result.id)
@@ -41,6 +43,7 @@ class CaptureDraftRecordConsistencyJvmTest {
         assertEquals("仅照片记录，未完成定量分析", draft.photoOnlyRecord().analysisFailureReason)
     }
 
+    /** 验证参考照片及无效或非有限分析值不能作为有效分析完成。 */
     @Test fun completionRejectsReferenceOnlyAndInvalidOrNonFiniteAnalysis() {
         assertThrows(IllegalArgumentException::class.java) {
             draft.copy(referenceOnly = true).completedRecord(calibration, analysis, annotation)
@@ -53,6 +56,7 @@ class CaptureDraftRecordConsistencyJvmTest {
         )) assertThrows(IllegalArgumentException::class.java) { draft.completedRecord(calibration, invalid, annotation) }
     }
 
+    /** 验证无法持久化的标注会阻止完成采集。 */
     @Test fun completionRejectsAnnotationThatCannotBePersisted() {
         assertThrows(IllegalArgumentException::class.java) {
             draft.completedRecord(calibration, analysis, annotation.copy(points = listOf(ImagePoint(Float.NaN, 0f))))

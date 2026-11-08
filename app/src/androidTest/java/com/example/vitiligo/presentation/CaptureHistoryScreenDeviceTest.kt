@@ -22,11 +22,13 @@ class CaptureHistoryScreenDeviceTest {
     private val patientName = "历史回归-${patientId.takeLast(6)}"
     private var photo: File? = null
 
+    /** 删除本测试创建的患者及关联数据，避免影响后续用例。 */
     @After fun cleanUp(): Unit = runBlocking {
         app.patientDeletion.delete(patientId)
         photo?.delete()
     }
 
+    /** 创建指定数量的采集记录，覆盖空、单条及多条历史。 */
     private fun seed(recordCount: Int) {
         runBlocking {
             app.auth.continueOffline() // 历史回归明确通过离线入口准备会话。
@@ -42,6 +44,7 @@ class CaptureHistoryScreenDeviceTest {
             }
         }
     }
+    /** 打开测试患者的历史界面，统一各用例的导航入口。 */
     private fun openHistory() {
         clickText("患者")
         waitForText(patientName)
@@ -50,6 +53,7 @@ class CaptureHistoryScreenDeviceTest {
         waitForText("历史与趋势")
     }
 
+    /** 验证两条记录可打开历史及对比界面且不崩溃。 */
     @Test fun twoSavedRecordsOpenHistoryAndComparisonWithoutCrashing() {
         seed(2)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -58,6 +62,7 @@ class CaptureHistoryScreenDeviceTest {
         }
     }
 
+    /** 验证没有历史记录时显示空状态。 */
     @Test fun emptyHistoryShowsEmptyState() {
         seed(0)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -66,6 +71,7 @@ class CaptureHistoryScreenDeviceTest {
         }
     }
 
+    /** 验证单条历史展示摘要与趋势信息。 */
     @Test fun singleRecordShowsSummaryAndTrend() {
         seed(1)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -75,6 +81,7 @@ class CaptureHistoryScreenDeviceTest {
         }
     }
 
+    /** 验证实时清空并重载历史时使用一致快照，避免索引错位。 */
     @Test fun liveHistoryClearAndReloadUsesOneSnapshot() {
         seed(3)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -92,6 +99,7 @@ class CaptureHistoryScreenDeviceTest {
         }
     }
 
+    /** 等待目标文本出现，超时后报告界面查找失败。 */
     private fun waitForText(text: String): AccessibilityNodeInfo {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val deadline = SystemClock.uptimeMillis() + 15_000
@@ -105,6 +113,7 @@ class CaptureHistoryScreenDeviceTest {
         val main = Thread.getAllStackTraces().entries.find { it.key.name == "main" }?.value?.joinToString("\n")
         throw AssertionError("等待界面文字失败：$text；窗口：$window；主线程：\n$main")
     }
+    /** 递归按文本查找节点，覆盖嵌套的 Compose 语义树。 */
     private fun findText(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
         if (node.isVisibleToUser && node.text?.toString()?.contains(text) == true) return node
         for (index in 0 until node.childCount) {
@@ -112,9 +121,31 @@ class CaptureHistoryScreenDeviceTest {
         }
         return null
     }
+    /** 重试查找可点击文本节点，避免首次布局替换节点导致误点。 */
     private fun clickText(text: String) {
-        var node: AccessibilityNodeInfo? = waitForText(text)
-        while (node != null && !node.isClickable) node = node.parent
-        check(node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "无法点击：$text" }
+        // Compose 首次布局期间节点可能被替换；只选择可点击的文字，不能把包含“患者”的说明文本当导航。
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val deadline = SystemClock.uptimeMillis() + 15_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            val root = automation.rootInActiveWindow
+            val target = root?.let { clickTarget(it, text, exact = true) }
+                ?: root?.let { clickTarget(it, text, exact = false) }
+            if(target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return
+            SystemClock.sleep(100)
+        }
+        throw AssertionError("无法点击界面文字：$text")
+    }
+    /** 递归选择匹配且可点击的节点，支持精确或包含文本匹配。 */
+    private fun clickTarget(node: AccessibilityNodeInfo, text: String, exact: Boolean): AccessibilityNodeInfo? {
+        val value = node.text?.toString()
+        if(node.isVisibleToUser && (if(exact) value == text else value?.contains(text) == true)) {
+            var candidate: AccessibilityNodeInfo? = node
+            while(candidate != null && !candidate.isClickable) candidate = candidate.parent
+            if(candidate?.isEnabled == true) return candidate
+        }
+        for(index in 0 until node.childCount) {
+            node.getChild(index)?.let { clickTarget(it, text, exact) }?.let { return it }
+        }
+        return null
     }
 }

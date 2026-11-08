@@ -36,6 +36,7 @@ class BasicLesionAnalyzer : LesionAnalyzer {
         return AnalysisResult(areaMm2 = area, lesionColor = averageColor, colorDifference = deltaE(averageColor, referenceColor))
     }
 
+    /** 计算两个 Lab 颜色的欧氏距离，作为基础色差值。 */
     private fun deltaE(first: LabColor, second: LabColor): Double = sqrt(
         (first.l - second.l) * (first.l - second.l) +
             (first.a - second.a) * (first.a - second.a) +

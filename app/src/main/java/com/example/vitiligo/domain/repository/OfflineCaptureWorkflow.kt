@@ -20,6 +20,7 @@ class OfflineCaptureWorkflow(
 
 /** V1 明确不联网的上传实现，避免把本地排队误报为上传成功。 */
 class NoOpOfflineUploadDataSource : UploadDataSource {
+    /** 明确返回未配置远端上传的失败结果，保留本地待上传状态。 */
     override suspend fun upload(task: UploadTask, record: CaptureRecord): Result<Unit> =
         Result.failure(IllegalStateException("V1 未配置远程后端，数据已保存在本地待上传队列"))
 }

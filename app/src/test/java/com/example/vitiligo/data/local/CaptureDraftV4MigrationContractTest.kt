@@ -7,6 +7,7 @@ import org.junit.Test
 
 /** JVM 执行真实迁移方法并校验全部列契约；不伪装成 Android SQLite 集成测试。 */
 class CaptureDraftV4MigrationContractTest {
+    /** 验证迁移只新增草稿表，且列定义与 Room 契约一致。 */
     @Test fun migrationAddsOnlyDraftTableWithMatchingRoomColumns() {
         val statements = mutableListOf<String>()
         val db = Proxy.newProxyInstance(

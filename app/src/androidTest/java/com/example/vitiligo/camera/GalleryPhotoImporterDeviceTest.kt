@@ -11,6 +11,7 @@ import java.io.File
 
 /** 真机回归：真实 PNG EXIF 解码及像素方向，尤其覆盖 Android 8–10 的平台兼容缺口。 */
 class GalleryPhotoImporterDeviceTest {
+    /** 验证 PNG 的八种 EXIF 方向生成正确像素，输出副本不残留方向标签。 */
     @Test fun pngExifAllEightOrientationsProduceCorrectPixelsWithoutExif() {
         val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val colors = intArrayOf(Color.RED, Color.GREEN, Color.BLUE, Color.CYAN, Color.MAGENTA, Color.YELLOW)

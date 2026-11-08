@@ -25,6 +25,7 @@ import kotlin.math.roundToInt
 
 interface ImageRegistrationAlgorithm {
     val version: String
+    /** 约定将待配准照片映射到参考照片，并返回变换及失败原因。 */
     suspend fun align(reference: Bitmap, moving: Bitmap): RegistrationResult
 }
 
@@ -35,7 +36,7 @@ data class RegistrationResult(
     val matches: Int = 0,
     val transform: List<Double> = emptyList(),
 ) {
-    val success get() = aligned != null
+    val success /** 已生成对齐图时视为配准成功。 */ get() = aligned != null
 }
 
 /**
@@ -47,11 +48,13 @@ data class RegistrationResult(
 class OpenCvImageRegistration : ImageRegistrationAlgorithm {
     override val version = "orb-ransac-homography-v1"
 
+    /** 用 ORB 匹配和 RANSAC 估计单应变换，通过覆盖与误差检查后生成对齐图。 */
     override suspend fun align(reference: Bitmap, moving: Bitmap): RegistrationResult {
         var output: Bitmap? = null
         try {
             return withContext(Dispatchers.Default) {
                 val mats = mutableListOf<Mat>()
+                /** 登记临时原生矩阵，便于结束时统一释放。 */
                 fun <T : Mat> own(mat: T): T = mat.also { mats.add(it) }
                 val samples = mutableListOf<Bitmap>()
                 val neighbours = mutableListOf<MatOfDMatch>()
@@ -59,10 +62,12 @@ class OpenCvImageRegistration : ImageRegistrationAlgorithm {
                 var matcher: BFMatcher? = null
                 var matches = 0
                 var inliers = 0
+                /** 携带当前匹配和内点数量返回可解释的失败结果。 */
                 fun reject(reason: String) = RegistrationResult(message = reason, inliers = inliers, matches = matches)
                 try {
                     coroutineContext.ensureActive()
                     if (reference.isRecycled || moving.isRecycled) return@withContext reject("照片已释放，请重新加载。")
+                    /** 限制工作图尺寸并统一像素格式，登记新建位图供清理。 */
                     fun sample(input: Bitmap): Bitmap {
                         val scale = minOf(1.0, 1000.0 / maxOf(input.width, input.height))
                         val resized = Bitmap.createScaledBitmap(input,
@@ -174,6 +179,7 @@ class OpenCvImageRegistration : ImageRegistrationAlgorithm {
         }
     }
 
+    /** 应用单应变换投影点，遇到无穷远或非有限坐标时拒绝结果。 */
     private fun project(h: DoubleArray, p: Point): Point? {
         val w = h[6] * p.x + h[7] * p.y + h[8]
         if (!w.isFinite() || abs(w) < 1e-8) return null
@@ -182,15 +188,19 @@ class OpenCvImageRegistration : ImageRegistrationAlgorithm {
         return if (x.isFinite() && y.isFinite()) Point(x, y) else null
     }
 
+    /** 计算有向叉积，判断凸包拐向和投影角点顺序。 */
     private fun cross(a: Point, b: Point, c: Point) = (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)
+    /** 用鞋带公式计算多边形面积，供覆盖率和重叠检查使用。 */
     private fun area(points: List<Point>): Double = abs(points.indices.sumOf { i ->
         val a = points[i]; val b = points[(i+1) % points.size]
         a.x*b.y - b.x*a.y
     }) / 2.0
 
+    /** 结合网格占用和凸包面积，排除仅集中在局部的特征内点。 */
     private fun hasCoverage(points: List<Point>, width: Int, height: Int): Boolean {
         val sorted = points.distinctBy { it.x to it.y }.sortedWith(compareBy<Point> { it.x }.thenBy { it.y })
         if (sorted.size < 3) return false
+        /** 按排序方向构造半个凸包，移除不能形成凸边界的中间点。 */
         fun half(input: List<Point>): List<Point> {
             val hull = mutableListOf<Point>()
             for (p in input) {
@@ -204,6 +214,7 @@ class OpenCvImageRegistration : ImageRegistrationAlgorithm {
         return cells >= 4 && area(half(sorted) + half(sorted.reversed())) / (width.toDouble()*height) >= 0.08
     }
 
+    /** 检查投影边界的透视、面积和实际重叠，拒绝失真的配准。 */
     private fun saneFootprint(h: DoubleArray, sw: Int, sh: Int, rw: Int, rh: Int): Boolean {
         val corners = listOf(Point(0.0, 0.0), Point(sw.toDouble(), 0.0), Point(sw.toDouble(), sh.toDouble()), Point(0.0, sh.toDouble()))
         val denominators = corners.map { h[6]*it.x + h[7]*it.y + h[8] }
@@ -216,6 +227,7 @@ class OpenCvImageRegistration : ImageRegistrationAlgorithm {
         // 多边形裁切计算真实重叠面积，避免只用包围盒误判。
         var clipped = footprint
         for (edge in 0..3) {
+            /** 计算点到当前裁切边的有符号距离，区分内外并定位交点。 */
             fun distance(p: Point): Double = when (edge) { 0 -> p.x; 1 -> rw-p.x; 2 -> p.y; else -> rh-p.y }
             val next = mutableListOf<Point>()
             for (i in clipped.indices) {

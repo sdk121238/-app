@@ -12,3 +12,11 @@
 替换方式：在 `VitiligoApplication.algorithms` 装配新的 `AlgorithmModules(segmentation = 自定义实现, registration = 自定义实现)`；实现保留原图像素坐标、明确版本、失败原因和协程取消语义。训练模型可实现同一契约，但应先用目标相机图像验证。
 
 算法建议没有临床准确率承诺。自动轮廓必须人工检查；历史平面配准不会修改原照片或既有面积数值，且不解决皮肤三维形变。实时 CameraX 门控仍使用专用逐帧分析器，可通过同一容器的 `live` 工厂替换，默认行为保持不变。
+
+## 目录维护说明（2026-11-06）
+
+可替换图像算法：分割、轮廓测量、配准和标定贴排除；保持原图坐标、版本和失败语义。
+
+当前源码/资源：`AlgorithmModules.kt`、`ContourGeometry.kt`、`ImageRegistration.kt`、`LesionSegmentation.kt`、`PolygonMeasurement.kt`、`StickerExclusion.kt`。
+
+维护要点：函数旁的中文注释说明用途；修改行为时同步维护注释和相关测试。生成的 build、KSP、Room 实现不属于可手工维护源码。

@@ -31,9 +31,12 @@ fun AppGlyph(kind: Glyph, modifier: Modifier = Modifier, tint: Color = MaterialT
     Canvas(modifier.size(24.dp)) {
         val sx = size.width / 24f
         val sy = size.height / 24f
+        /** 把图标的逻辑坐标换算为当前画布上的像素位置。 */
         fun p(x: Float, y: Float) = Offset(x * sx, y * sy)
         val line = 1.8f * sx
+        /** 按统一颜色、线宽和圆形端点绘制图标线段。 */
         fun segment(x: Float, y: Float, xx: Float, yy: Float) = drawLine(tint, p(x, y), p(xx, yy), line, StrokeCap.Round)
+        /** 按画布缩放绘制圆角矩形轮廓，用于组合不同图标。 */
         fun box(x: Float, y: Float, w: Float, h: Float) = drawRoundRect(tint, p(x, y), Size(w * sx, h * sy), CornerRadius(2 * sx), style = Stroke(line))
         when (kind) {
             Glyph.HOME -> { segment(3f, 11f, 12f, 3f); segment(12f, 3f, 21f, 11f); box(6f, 10f, 12f, 11f); segment(12f, 16f, 12f, 21f) }
@@ -66,11 +69,13 @@ fun PageHeading(title: String, subtitle: String, onBack: (() -> Unit)? = null) {
     }
 }
 
+/** 为返回箭头提供明确的读屏名称，供标题栏按钮复用。 */
 @Composable
 private fun IconContentBack() {
     Box(Modifier.size(24.dp).semantics { contentDescription = "返回" }) { AppGlyph(Glyph.BACK) }
 }
 
+/** 以统一胶囊样式突出简短状态文字。 */
 @Composable
 fun StatusPill(text: String) {
     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
@@ -78,6 +83,7 @@ fun StatusPill(text: String) {
     }
 }
 
+/** 用统一提示卡展示说明标题和操作指导。 */
 @Composable
 fun InfoCard(title: String, description: String) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer), modifier = Modifier.fillMaxWidth()) {
@@ -88,6 +94,7 @@ fun InfoCard(title: String, description: String) {
     }
 }
 
+/** 在列表无数据时展示原因与下一步提示。 */
 @Composable
 fun EmptyState(title: String, description: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -97,6 +104,7 @@ fun EmptyState(title: String, description: String) {
     }
 }
 
+/** 以统一卡片展示指标名称和数值，并允许调用方控制布局。 */
 @Composable
 fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
     OutlinedCard(modifier, colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {

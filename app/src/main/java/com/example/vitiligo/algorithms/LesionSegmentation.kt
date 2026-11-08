@@ -15,11 +15,12 @@ import org.opencv.geometry.Geometry
 import kotlin.math.*
 
 data class SegmentationRequest(val image: Bitmap, val seed: ImagePoint? = null, val excluded: List<ImagePoint> = emptyList(), val tolerance: Int = 26)
-data class SegmentationResult(val points: List<ImagePoint> = emptyList(), val message: String, val version: String) { val success get() = points.size >= 3 }
-interface LesionSegmentationAlgorithm { val version: String; suspend fun segment(request: SegmentationRequest): SegmentationResult }
+data class SegmentationResult(val points: List<ImagePoint> = emptyList(), val message: String, val version: String) { val success /** 至少三个轮廓点才可作为有效分割候选。 */ get() = points.size >= 3 }
+interface LesionSegmentationAlgorithm { val version: String; /** 约定依据种子、排除区域和容差返回原图坐标下的病灶建议轮廓。 */ suspend fun segment(request: SegmentationRequest): SegmentationResult }
 
 class RegionLesionSegmentation : LesionSegmentationAlgorithm {
     override val version = "region-color-v1"
+    /** 缩图选取连通候选并提取简化边界，拒绝无法用单轮廓表达的孔洞。 */
     override suspend fun segment(request: SegmentationRequest): SegmentationResult = withContext(Dispatchers.Default) {
         val original = request.image
         val factor = minOf(1.0, 640.0 / max(original.width, original.height))
@@ -61,6 +62,7 @@ class RegionLesionSegmentation : LesionSegmentationAlgorithm {
             if (small !== original) small.recycle()
         }
     }
+    /** 用射线交点判断像素是否位于需排除的贴片多边形内。 */
     private fun inside(x: Double, y: Double, polygon: List<ImagePoint>): Boolean {
         var hit = false
         for (i in polygon.indices) {
@@ -73,11 +75,16 @@ class RegionLesionSegmentation : LesionSegmentationAlgorithm {
 
 /** 纯 Kotlin 核心，可用合成像素测试；只保留一个连通区域，不把多个散点当成单一病灶。 */
 internal object RegionMask {
+    /** 依据亮度或种子色差选择单个连通区域，排除贴边和面积异常的候选。 */
     fun select(pixels: IntArray, width: Int, height: Int, seed: Int?, tolerance: Int, blocked: BooleanArray = BooleanArray(pixels.size)): BooleanArray? {
         require(width > 0 && height > 0 && pixels.size == width * height && blocked.size == pixels.size)
+        /** 提取红通道值，供像素色差与亮度计算。 */
         fun r(c: Int) = c shr 16 and 255
+        /** 提取绿通道值，供像素色差与亮度计算。 */
         fun g(c: Int) = c shr 8 and 255
+        /** 提取蓝通道值，供像素色差与亮度计算。 */
         fun b(c: Int) = c and 255
+        /** 按通道权重估算亮度，供无种子候选阈值筛选。 */
         fun light(c: Int) = (r(c) * 21 + g(c) * 72 + b(c) * 7) / 100
         if (seed != null && (seed !in pixels.indices || blocked[seed])) return null
         val histogram = IntArray(256)
@@ -103,6 +110,7 @@ internal object RegionMask {
             while (head < tail) {
                 val i = queue[head++]; val x = i % width; val y = i / width
                 if (x == 0 || y == 0 || x == width - 1 || y == height - 1) edge = true
+                /** 将尚未访问的候选邻点入队，避免连通搜索重复处理。 */
                 fun visit(j: Int) { if (!seen[j] && candidate[j]) { seen[j] = true; queue[tail++] = j } }
                 if (x > 0) visit(i-1); if (x+1 < width) visit(i+1); if (y > 0) visit(i-width); if (y+1 < height) visit(i+width)
             }

@@ -175,6 +175,7 @@ private fun CameraXCaptureScreen(
 ) {
     val context = LocalContext.current
     val algorithms = (context.applicationContext as VitiligoApplication).algorithms
+    val capturesDirectory = remember { (context.applicationContext as VitiligoApplication).capturesDirectory }
     val lifecycleOwner = LocalLifecycleOwner.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
@@ -219,6 +220,7 @@ private fun CameraXCaptureScreen(
         else -> "实时检测状态已过期，请等待相机恢复分析。"
     }
     // 两个入口共用原子锁，连点和确认弹窗都不能绕过正在拍摄的状态。
+    /** 复核会话与质量门控并取得拍摄锁，将照片保存到应用私有目录。 */
     fun takePhoto(referenceOnly: Boolean) {
         if (!cameraScreenActive.get() || !screenActive.get() || !cameraReady || captureInFlight.get()) return
         val capture = imageCapture ?: return
@@ -237,16 +239,18 @@ private fun CameraXCaptureScreen(
         // 同步通知外层，立即保护系统返回和页头返回，不等待父流程收到照片。
         currentCaptureBusyChanged(true)
         // 应用私有目录保存原图；叠加图只绘制在预览上，不写入照片。
-        val file = File(context.filesDir, "captures/${UUID.randomUUID()}.jpg")
+        val file = File(capturesDirectory, "${UUID.randomUUID()}.jpg")
         try {
             check(file.parentFile?.isDirectory == true || file.parentFile?.mkdirs() == true) { "无法创建照片目录" }
             capture.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), mainExecutor, object : ImageCapture.OnImageSavedCallback {
+                /** 将成功保存的照片交给当前会话登记，支持旋转后的旧回调交付。 */
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     // 即使旧界面因旋转而销毁，成功结果仍交给存活的 ViewModel 登记草稿。
                     // 成功后保持忙碌，直到父页面接收结果并离开，防止重复提交。
                     if (referenceOnly) currentReferenceCaptured?.invoke(file.absolutePath)
                     else currentCaptured(file.absolutePath)
                 }
+                /** 清理失败照片并释放拍摄占用，将错误反馈给会话。 */
                 override fun onError(exception: ImageCaptureException) {
                     file.delete()
                     captureInFlight.set(false)
@@ -307,6 +311,7 @@ private fun CameraXCaptureScreen(
                                                 } else if (sourceTransform != null && targetTransform != null && report.markerCorners.size == 4 && report.targetCorners.size == 4) {
                                                     runCatching {
                                                         val transform = CoordinateTransform(sourceTransform, targetTransform)
+                                                        /** 把分析帧角点映射到预览像素坐标，使叠加框与取景一致。 */
                                                         fun map(points: List<LivePoint>): List<LivePoint> {
                                                             val coordinates = points.flatMap { listOf(it.x, it.y) }.toFloatArray()
                                                             transform.mapPoints(coordinates)

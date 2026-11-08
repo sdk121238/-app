@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 本应用只请求拍摄所需的相机权限；患者资料和照片保存在应用私有目录。 -->
+    <!-- 网络权限用于用户主动登录/同步；离线拍照仍保存到应用私有目录。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- 内置摄像头为可选硬件：无镜头设备仍可导入相册图片、分析和浏览病例。 -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -8,6 +9,7 @@
     <application
         android:name=".VitiligoApplication"
         android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:label="白癜风随访"
         android:icon="@drawable/ic_app"
         android:supportsRtl="true"

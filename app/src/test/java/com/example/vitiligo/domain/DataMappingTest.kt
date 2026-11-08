@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DataMappingTest {
+    /** 验证采集映射保留失败原因，供界面解释无效分析。 */
     @Test fun captureMappingPreservesFailureReason() {
         val original = CaptureRecord("c1", "l1", "private/c1.jpg", 1L, analysis = AnalysisResult(isValid = false, failureReason = "缺少标定贴"), deviceModel = "test")
         assertEquals("缺少标定贴", original.toEntity().toDomain().analysis?.failureReason)

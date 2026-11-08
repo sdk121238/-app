@@ -27,10 +27,10 @@ import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.math.roundToInt
 
-/** A point is expressed in PreviewView pixel coordinates after CameraX transform mapping. */
+/** 经 CameraX 坐标变换后，以 PreviewView 像素坐标表示的点。 */
 data class LivePoint(val x: Float, val y: Float)
 
-/** Live preview guidance and quality measurements for one analyzed camera frame. */
+/** 单个已分析相机帧的实时取景提示与质量指标。 */
 data class LiveFrameReport(
     val capturedAtElapsedMs: Long,
     val markerId: Int? = null,
@@ -49,7 +49,7 @@ data class LiveFrameReport(
     val canCapture: Boolean = false,
 )
 
-/** Tunable engineering thresholds for relative framing and preview image quality. */
+/** 用于相对构图和预览图像质量判断的可调工程阈值。 */
 data class LiveCaptureThresholds(
     val minimumTargetSizeRatio: Double = 0.10,
     val maximumTargetSizeRatio: Double = 0.52,
@@ -86,6 +86,7 @@ class LiveCaptureAnalyzer(
     private var previousSceneSignature: DoubleArray? = null
     private var stableFrames = 0
 
+    /** 节流处理相机帧并交付报告，异常时重置稳定状态且始终归还帧缓冲。 */
     override fun analyze(image: ImageProxy) {
         try {
             // 限制分析频率以降低低端设备负载；超过间隔过久则清空稳定计数，不能把中断前的稳定状态沿用。
@@ -116,6 +117,7 @@ class LiveCaptureAnalyzer(
         }
     }
 
+    /** 检查标记、贴片完整性和场景质量，连续稳定通过后允许拍摄。 */
     private fun analyzeFrame(image: ImageProxy, now: Long): LiveFrameReport {
         val crop = image.cropRect
         val gray = copyLumaCrop(image, crop)
@@ -231,6 +233,7 @@ class LiveCaptureAnalyzer(
         }
     }
 
+    /** 按行步长和像素步长复制有效亮度区域，避免裁切或填充导致错位。 */
     private fun copyLumaCrop(image: ImageProxy, crop: Rect): Mat {
         // YUV_420_888 的 Y plane 可能有行填充或 pixelStride，不能假定数据按 width 连续排列。
         val plane = image.planes.first()
@@ -247,6 +250,7 @@ class LiveCaptureAnalyzer(
         return Mat(height, width, CvType.CV_8UC1).also { it.put(0, 0, bytes) }
     }
 
+    /** 根据标记四角投影整张贴片外框，用于完整入镜检查。 */
     private fun projectTargetCorners(marker: List<Point>): List<Point> {
         val markerPlane = listOf(Point(2.0, 4.0), Point(22.0, 4.0), Point(22.0, 24.0), Point(2.0, 24.0))
         val targetPlane = listOf(Point(0.0, 0.0), Point(TARGET_WIDTH_MM, 0.0), Point(TARGET_WIDTH_MM, TARGET_HEIGHT_MM), Point(0.0, TARGET_HEIGHT_MM))
@@ -264,6 +268,7 @@ class LiveCaptureAnalyzer(
         }
     }
 
+    /** 透视展开参考色块，检查灰阶对比及均匀性以发现遮挡和反光。 */
     private fun inspectReferenceBlocks(gray: Mat, marker: List<Point>): SwatchReadiness {
         // 先把贴片透视校正为固定像素/mm 网格，再在三个灰阶色块内缩采样以避开边缘混色。
         val markerPlane = listOf(Point(2.0, 4.0), Point(22.0, 4.0), Point(22.0, 24.0), Point(2.0, 24.0))
@@ -274,7 +279,7 @@ class LiveCaptureAnalyzer(
         try {
             setPerspectiveTransform(markerPlane, marker, imageFromTarget)
             if (Core.invert(imageFromTarget, targetFromImage) == 0.0) return SwatchReadiness(false, null)
-            // Inverse homography yields millimeters; scale its x/y rows so the warp matrix maps into the pixel grid.
+            // 逆单应矩阵输出毫米坐标；缩放横纵坐标所在行，使变换结果落入像素网格。
             for (row in 0..2) for (col in 0..2) {
                 val scale = if (row < 2) PIXELS_PER_MM.toDouble() else 1.0
                 imageToRectifiedPixels.put(row, col, targetFromImage.get(row, col)[0] * scale)
@@ -311,6 +316,7 @@ class LiveCaptureAnalyzer(
         }
     }
 
+    /** 比较相邻帧对应角点的归一化位移，判断取景是否稳定。 */
     private fun isStable(current: List<Point>, width: Int, height: Int): Boolean {
         val previous = previousCorners ?: return false
         if (previous.size != current.size) return false
@@ -319,12 +325,14 @@ class LiveCaptureAnalyzer(
         return maxMotion <= thresholds.maximumCornerMotionRatio
     }
 
+    /** 取两组对边比例中的较小值，估算贴片透视倾斜程度。 */
     private fun opposingEdgeRatio(points: List<Point>): Double {
         val topBottom = ratio(distance(points[0], points[1]), distance(points[2], points[3]))
         val leftRight = ratio(distance(points[1], points[2]), distance(points[3], points[0]))
         return min(topBottom, leftRight)
     }
 
+    /** 清空稳定历史并返回当前失败提示，避免沿用旧的通过状态。 */
     private fun resetReport(now: Long, message: String, id: Int? = null, count: Int = 0): LiveFrameReport {
         previousCorners = null
         previousSceneSignature = null
@@ -332,6 +340,7 @@ class LiveCaptureAnalyzer(
         return LiveFrameReport(now, id, count, guidance = message)
     }
 
+    /** 排除标定贴后统计皮肤区域曝光、亮部裁切比例和清晰度。 */
     private fun measureScene(gray: Mat, laplacian: Mat, target: List<Point>): SceneMetrics {
         // 屏蔽整张标定贴区域，避免黑白打印图案扭曲病灶区域曝光、反光与清晰度统计。
         val skinMask = Mat(gray.rows(), gray.cols(), CvType.CV_8UC1, Scalar(255.0))
@@ -356,6 +365,7 @@ class LiveCaptureAnalyzer(
         }
     }
 
+    /** 将几何、色块及场景指标组装为带当前稳定计数的预览报告。 */
     private fun report(
         now: Long,
         id: Int,
@@ -388,9 +398,12 @@ class LiveCaptureAnalyzer(
         canCapture = canCapture,
     )
 
+    /** 计算角点间欧氏距离，供边长和帧间位移评估。 */
     private fun distance(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
+    /** 计算短边与长边之比，并限制分母以避免除零。 */
     private fun ratio(a: Double, b: Double) = min(a, b) / max(a, b).coerceAtLeast(1e-6)
 
+    /** 计算标记四边形面积，供画面占比估计使用。 */
     private fun polygonArea(points: List<Point>): Double = abs(points.indices.sumOf { i ->
         val a = points[i]
         val b = points[(i + 1) % points.size]

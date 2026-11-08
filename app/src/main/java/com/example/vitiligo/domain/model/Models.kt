@@ -16,6 +16,13 @@ data class Patient(
     val createdAt: Long,
     val updatedAt: Long = createdAt,
     val version: Int = 1,
+    val phoneNumber: String? = null,
+    val gender: String? = null,
+    val birthYearMonth: String? = null,
+    val attendingDoctorId: String? = null,
+    // 仅读取时展示医生摘要；离线记录可保留医生 ID 而没有显示名。
+    val attendingDoctorName: String? = null,
+    val attendingDoctorUnavailable: Boolean? = null,
 )
 
 /** 附属于患者的病灶位置与备注；patientId 用于关联患者而不在对象内重复嵌套患者信息。 */
@@ -86,6 +93,12 @@ data class CaptureRecord(
     val syncStatus: SyncStatus = SyncStatus.PENDING,
     val version: Int = 1,
     val annotation: LesionAnnotation? = null,
+    /** 后端归档属性。旧记录未知值保持 null/UNKNOWN，不能假造实时质控通过。 */
+    val source: String = "UNKNOWN",
+    val assetKind: String = "UNKNOWN",
+    val referenceOnly: Boolean? = null,
+    val qualityNote: String? = null,
+    val metadataJson: String = "{}",
 )
 
 /** 本地上传队列项；attempts 和 lastError 为未来重试与错误展示预留。 */

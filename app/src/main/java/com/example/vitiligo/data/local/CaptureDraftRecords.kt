@@ -29,10 +29,16 @@ internal fun CaptureDraftEntity.photoOnlyRecord(): CaptureEntity {
     return record(null, AnalysisResult(isValid = false, failureReason = reason), null)
 }
 
+/** 沿用草稿的原图与采集身份生成待同步历史行，并补充来源元数据。 */
 private fun CaptureDraftEntity.record(
     calibration: CalibrationInfo?, analysis: AnalysisResult, annotation: LesionAnnotation?,
 ) = CaptureRecord(
     id = captureId, lesionId = lesionId, imagePath = imagePath, capturedAt = capturedAt,
     calibration = calibration, analysis = analysis, deviceModel = deviceModel,
     syncStatus = SyncStatus.PENDING, annotation = annotation,
+    source = if (deviceModel.startsWith("相册导入")) "GALLERY" else "CAMERA",
+    assetKind = if (deviceModel.startsWith("相册导入")) "ANALYSIS_COPY" else "CAPTURE_IMAGE",
+    referenceOnly = referenceOnly, qualityNote = qualityNote,
+    metadataJson = if (deviceModel.startsWith("相册导入"))
+        "{\"importedAt\":$capturedAt,\"liveQc\":{\"liveGateExecuted\":false}}" else "{}",
 ).toEntity()

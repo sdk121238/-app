@@ -39,10 +39,12 @@ private class CaptureHistoryViewModel(repository: com.example.vitiligo.domain.re
     val records: StateFlow<List<CaptureRecord>> = repository.observeForLesion(lesionId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 }
 private class CaptureHistoryViewModelFactory(private val app: VitiligoApplication, private val lesionId: String) : androidx.lifecycle.ViewModelProvider.Factory {
+    /** 为指定病灶注入采集仓库，创建历史记录状态容器。 */
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = CaptureHistoryViewModel(app.captures, lesionId) as T
 }
 
+/** 展示病灶历史、有效分析趋势与所选两次采集的照片对比。 */
 @Composable
 fun CaptureHistoryScreen(lesionId: String, onBack: (() -> Unit)? = null, onCapture: ((String) -> Unit)? = null) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
@@ -141,6 +143,7 @@ private fun HistoryRecordPicker(label: String, records: List<CaptureRecord>, sel
 
 /** 无效分析不能进入摘要、差值或趋势，即使旧记录中仍有数值。 */
 private fun CaptureRecord.validAnalysis() = analysis?.takeIf { it.isValid }
+/** 区分仅照片记录与分析有效性，为历史卡片提供状态文案。 */
 private fun historyAnalysisLabel(record: CaptureRecord): String = when {
     record.analysis == null || (record.calibration == null && record.annotation == null &&
         record.analysis.areaMm2 == null && record.analysis.colorDifference == null) -> "仅照片记录"
@@ -171,6 +174,7 @@ private fun CapturePhoto(path: String, modifier: Modifier, description: String) 
     }
 }
 
+/** 并排展示选定照片，仅对两次有效分析计算面积和色差变化。 */
 @Composable
 private fun CompareLatestCaptures(newer: CaptureRecord, older: CaptureRecord) {
     val areaDelta = newer.validAnalysis()?.areaMm2?.let { n -> older.validAnalysis()?.areaMm2?.let { n - it } }
@@ -222,7 +226,9 @@ private fun TrendChart(title: String, values: List<Double>) {
     }
 }
 
+/** 把有限数值显示为两位小数，缺失或非有限值使用占位符。 */
 private fun formatValue(value: Double?): String = value?.takeIf { it.isFinite() }?.let { "%.2f".format(it) } ?: "—"
+/** 为变化量保留正负号和两位小数，无有效数值时显示占位符。 */
 private fun signedValue(value: Double?): String = value?.takeIf { it.isFinite() }?.let { "%+.2f".format(it) } ?: "—"
 /** 只翻译显示文案，数据库仍沿用稳定的英文枚举名称，兼容现有任务记录。 */
 internal fun syncLabel(status: SyncStatus): String = when (status) {

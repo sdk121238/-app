@@ -27,12 +27,32 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+/** 常用部位仅帮助填入文本，最后保存的仍是用户可编辑的 bodySite。 */
+internal val BODY_SITE_PRESETS = listOf("头", "面部", "脖子", "手臂", "手", "胸部", "肚子", "背部", "大腿", "小腿", "脚")
+
+/** 提供常用部位快捷选择和自定义输入，将最终文本交给调用方。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BodySiteInput(value: String, onValueChange: (String) -> Unit, enabled: Boolean = true) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("选择常用部位，也可直接输入左手背等更具体的位置。", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BODY_SITE_PRESETS.forEach { site ->
+                FilterChip(selected = value == site, onClick = { onValueChange(site) }, enabled = enabled, label = { Text(site) })
+            }
+        }
+        OutlinedTextField(value, { onValueChange(it.take(128)) }, enabled = enabled, singleLine = true,
+            label = { Text("病灶部位（可自定义）") }, supportingText = { Text("可补充左右、前后等信息，最多128字") }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
 class LesionViewModel(private val repository: com.example.vitiligo.domain.repository.LesionRepository, private val patientId: String) : androidx.lifecycle.ViewModel() {
     /** 订阅指定患者的病灶；新增记录成功后 Room 会自动刷新此列表。 */
     val lesions: StateFlow<List<Lesion>> = repository.observeForPatient(patientId).stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyList())
     private val creationState = MutableStateFlow(CreationUiState())
     val creation = creationState.asStateFlow()
     private var pendingLesion: Lesion? = null
+    /** 沿用旧调用入口，将部位输入交给统一的病灶创建流程。 */
     fun add(bodySite: String) = create(bodySite)
     /** 旋转期间由 ViewModel 保持写入；失败重试复用同一 ID，避免重复病灶。 */
     fun create(bodySite: String) {
@@ -50,11 +70,13 @@ class LesionViewModel(private val repository: com.example.vitiligo.domain.reposi
             } catch (error: Exception) { creationState.value = CreationUiState(error = "创建失败：${error.message ?: "请重试"}") }
         }
     }
+    /** 保存结束后清空创建反馈，避免下次弹窗沿用旧提示。 */
     fun clearCreationFeedback() {
         if (!creationState.value.saving) creationState.value = CreationUiState()
     }
 }
 
+/** 展示指定患者的病灶，提供新增病灶、拍照和历史入口。 */
 @Composable
 fun PatientDetailScreen(patientId: String, onOpenCapture: (String) -> Unit, onOpenHistory: (String) -> Unit, onBack: (() -> Unit)? = null) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
@@ -71,8 +93,7 @@ fun PatientDetailScreen(patientId: String, onOpenCapture: (String) -> Unit, onOp
     if (creating) AlertDialog(
         onDismissRequest = { if (!saving) creating = false }, title = { Text("添加随访病灶") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("给拍摄部位取一个便于辨认的名称，例如左手背。")
-            OutlinedTextField(site, { site = it }, enabled = !saving, singleLine = true, label = { Text("病灶部位") }, modifier = Modifier.fillMaxWidth())
+            BodySiteInput(site, { site = it }, enabled = !saving)
             creation.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
         confirmButton = { TextButton(enabled = site.isNotBlank() && !saving, onClick = {
@@ -105,6 +126,7 @@ fun PatientDetailScreen(patientId: String, onOpenCapture: (String) -> Unit, onOp
 
 /** 以 patientId 区分 ViewModel 实例，避免切换患者后沿用其他人的病灶列表。 */
 private class LesionViewModelFactory(private val repository: com.example.vitiligo.domain.repository.LesionRepository, private val patientId: String) : androidx.lifecycle.ViewModelProvider.Factory {
+    /** 为指定患者创建病灶状态容器，并注入对应仓库。 */
     @Suppress("UNCHECKED_CAST")
     override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = LesionViewModel(repository, patientId) as T
 }

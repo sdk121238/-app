@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onEach
 
+/** 订阅本机草稿与采集记录，展示统计及常用随访入口。 */
 @Composable
 fun HomeScreen(
     onPatients: () -> Unit,

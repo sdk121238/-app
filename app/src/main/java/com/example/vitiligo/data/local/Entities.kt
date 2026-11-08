@@ -6,12 +6,18 @@
 package com.example.vitiligo.data.local
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 import com.example.vitiligo.domain.model.*
 
 @Entity(tableName = "patients")
 /** 患者表：以稳定字符串 ID 为主键，保存姓名、出生日期、时间戳与版本。 */
-data class PatientEntity(@PrimaryKey val id: String, val name: String, val birthDate: String?, val createdAt: Long, val updatedAt: Long, val version: Int)
+data class PatientEntity(
+    @PrimaryKey val id: String, val name: String, val birthDate: String?,
+    val createdAt: Long, val updatedAt: Long, val version: Int,
+    val phoneNumber: String? = null, val gender: String? = null,
+    val birthYearMonth: String? = null, val attendingDoctorId: String? = null,
+)
 
 @Entity(tableName = "lesions")
 /** 病灶表：patientId 建立逻辑归属关系，V1 通过 DAO 查询条件维持患者隔离。 */
@@ -43,6 +49,11 @@ data class CaptureEntity(
     val calibrationSwatchRgb: String? = null,
     val calibrationColorCorrection: String? = null,
     val annotation: String? = null,
+    @ColumnInfo(defaultValue = "'UNKNOWN'") val source: String = "UNKNOWN",
+    @ColumnInfo(defaultValue = "'UNKNOWN'") val assetKind: String = "UNKNOWN",
+    val referenceOnly: Boolean? = null,
+    val qualityNote: String? = null,
+    @ColumnInfo(defaultValue = "'{}'") val metadataJson: String = "{}",
 )
 
 @Entity(tableName = "upload_tasks")
@@ -50,9 +61,11 @@ data class CaptureEntity(
 data class UploadTaskEntity(@PrimaryKey val id: String, val captureId: String, val status: String, val attempts: Int, val lastError: String?)
 
 /** 领域患者转为 Room 行；字段逐一对应，避免 UI 依赖数据库类型。 */
-fun Patient.toEntity() = PatientEntity(id, name, birthDate, createdAt, updatedAt, version)
+fun Patient.toEntity() = PatientEntity(id, name, birthDate, createdAt, updatedAt, version,
+    phoneNumber, gender, birthYearMonth, attendingDoctorId)
 /** Room 患者行转为领域对象。 */
-fun PatientEntity.toDomain() = Patient(id, name, birthDate, createdAt, updatedAt, version)
+fun PatientEntity.toDomain() = Patient(id, name, birthDate, createdAt, updatedAt, version,
+    phoneNumber, gender, birthYearMonth, attendingDoctorId)
 /** 病灶领域对象转为 Room 行。 */
 fun Lesion.toEntity() = LesionEntity(id, patientId, bodySite, note, createdAt, updatedAt)
 /** Room 病灶行转为领域对象。 */
@@ -72,6 +85,7 @@ fun CaptureRecord.toEntity() = CaptureEntity(
     calibration?.swatchRgb?.joinToString(";") { "${it.r},${it.g},${it.b}" },
     calibration?.colorCorrection?.let { "${it.redScale},${it.redOffset},${it.greenScale},${it.greenOffset},${it.blueScale},${it.blueOffset}" },
     annotation?.toStoredAnnotation(),
+    source, assetKind, referenceOnly, qualityNote, metadataJson,
 )
 
 /** 重建领域采集对象；根据 nullable 字段判断旧记录是否包含分析，并容错解析可选颜色元数据。 */
@@ -89,6 +103,7 @@ fun CaptureEntity.toDomain() = CaptureRecord(
         areaMm2, if (labL != null && labA != null && labB != null) LabColor(labL, labA, labB) else null,
         colorDifference, algorithmVersion ?: "v1-basic", analysisValid ?: false, analysisFailureReason,
     ), deviceModel, SyncStatus.valueOf(syncStatus), version, annotation.toAnnotation(),
+    source, assetKind, referenceOnly, qualityNote, metadataJson,
 )
 
 /**

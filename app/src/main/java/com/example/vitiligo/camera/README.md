@@ -15,3 +15,11 @@
 - `ImageQuality.kt`：从图像采样估算曝光、边缘细节和质量提示。属于启发式提示，不是临床质量判定。
 
 相机代码处理像素与 UI 坐标；领域数据模型放在 `domain/model`。新增图像算法时要明确输入坐标、单位、错误情况和是否会改变原始图像。原始照片应保持为原图，不在磁盘上用校正结果覆盖。
+
+## 目录维护说明（2026-11-06）
+
+手机图像采集与复核：CameraX、实时质量提示、ArUco、相册导入和草稿恢复。
+
+当前源码/资源：`ArUcoCalibration.kt`、`CameraCapture.kt`、`CaptureSessionViewModel.kt`、`EditorDraftSnapshot.kt`、`GalleryImportPolicy.kt`、`GalleryPhotoImporter.kt`、`ImageQuality.kt`、`LiveCaptureAnalyzer.kt`、`PhoneCameraCapture.kt`。
+
+维护要点：函数旁的中文注释说明用途；修改行为时同步维护注释和相关测试。生成的 build、KSP、Room 实现不属于可手工维护源码。

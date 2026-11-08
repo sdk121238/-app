@@ -25,6 +25,7 @@ private val FollowUpColors = lightColorScheme(
     error = Color(0xFFAF3E53), errorContainer = Color(0xFFFCE9ED),
 )
 
+/** 为页面统一应用浅色配色、文字层级与圆角尺寸。 */
 @Composable
 fun VitiligoTheme(content: @Composable () -> Unit) {
     val base = Typography()

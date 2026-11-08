@@ -20,8 +20,8 @@ android {
         applicationId = "com.example.vitiligo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "1.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         // 手机版本只携带 arm64 OpenCV，控制 APK 体积。
@@ -67,6 +67,8 @@ dependencies {
     implementation("org.opencv:opencv:5.0.0.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // 轻量 JSON 适配：明确维护后端字段白名单，避免回传本地文件路径。
+    implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")
     // 仅 JVM 测试使用：验证创建操作的并发提交和失败重试，不进入 APK。
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

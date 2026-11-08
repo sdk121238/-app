@@ -15,3 +15,13 @@
 - `presentation/`：Compose 页面、页面状态和用户交互。
 
 页面层不应直接拼接 SQL；数据访问经 Repository 接口和 Room 实现完成。
+
+## 目录维护说明（2026-11-06）
+
+应用包根目录：根据子包划分入口、界面、业务规则与数据实现。
+
+当前源码/资源：`MainActivity.kt`、`VitiligoApplication.kt`。
+
+子目录：[algorithms/](algorithms/README.md)、[camera/](camera/README.md)、[data/](data/README.md)、[domain/](domain/README.md)、[presentation/](presentation/README.md)。
+
+维护要点：函数旁的中文注释说明用途；修改行为时同步维护注释和相关测试。生成的 build、KSP、Room 实现不属于可手工维护源码。

@@ -8,9 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class PatientDeletionService(private val database: VitiligoDatabase, private val capturesDirectory: File) {
+class PatientDeletionService(private val database: VitiligoDatabase, private val capturesDirectory: File) : PatientDeletion {
     /** 返回未能清除的照片数；数据库失败会抛出异常，事务自动回滚，照片不会提前删除。 */
-    suspend fun delete(patientId: String): Int = withContext(Dispatchers.IO) {
+    override suspend fun delete(patientId: String): Int = withContext(Dispatchers.IO) {
         require(patientId.isNotBlank())
         val paths = database.withTransaction {
             val dao = database.patients()
@@ -24,7 +24,8 @@ class PatientDeletionService(private val database: VitiligoDatabase, private val
         }
         database.withTransaction {
             // 其他患者、已完成记录或新草稿仍引用的照片必须保留。
-            val references = database.captures().imagePaths() + database.drafts().imagePaths()
+            val references = database.captures().imagePaths() + database.drafts().imagePaths() +
+                com.example.vitiligo.data.sync.ConflictBackups(database).imagePaths()
             paths.count { !deleteUnreferencedCapturePhoto(capturesDirectory, it, references) }
         }
     }

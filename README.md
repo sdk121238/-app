@@ -1,12 +1,16 @@
 # 白癜风数字化采集平台 V1
 
-后端开发资料：[完整接口与数据存储设计](docs/backend/README.md) · [逐项接口清单](docs/backend/api-catalog.md) · [OpenAPI 定义](docs/backend/backend-v1.openapi.json)。这些是建议合同，当前 App 仍为离线版本。
+开发阅读入口：[源码目录、函数注释与清理说明](docs/source-comments-and-cleanup.md)。各源码目录附有中文说明，函数声明旁说明用途。
+
+当前 V1.8.0 对齐后端 API1.1.0：增加患者电话、性别、出生年月、主治医生及医生在线只读查阅，患者卡片更紧凑，病灶部位支持预设与自定义。操作与范围见 [V1.8说明](docs/patient-api11-guide.md)。V1.7.1 已增加密码显示切换和分组“我的”页面；V1.7.0 已接入真实登录、个人病例/图片同步及独立离线工作区。手机接电脑的步骤见 [后端联调说明](docs/backend-app-integration.md)。旧离线病例不会自动上传或归属云端账号。
+
+后端规划资料：[完整接口与数据存储设计](docs/backend/README.md) · [逐项接口清单](docs/backend/api-catalog.md) · [OpenAPI 定义](docs/backend/backend-v1.openapi.json)。规划共75项，实际接入以2026-11-05后端交接的35项P0为准。
 
 V1.6.0 增加离线登录、患者/医院身份展示、“我的”账号及退出功能，并预留后端认证接口。当前密码不验证，角色不构成授权，各身份共用本机数据。详见 [认证接口对接文档](docs/auth-api-contract.md)。
 
 原生 Android Kotlin 的离线优先 V1：手机 + 标定贴 + App。
 
-当前包含患者/病灶管理、CameraX 拍照、应用私有目录保存、标定贴基础校验、2D 面积与 Lab 颜色分析接口、历史数据模型和待上传队列。V1 不依赖网络，也不实现 Wood 光源、3D 或多光谱。
+当前包含患者/病灶管理、CameraX 拍照、应用私有目录保存、标定贴基础校验、2D 面积与 Lab 颜色分析、历史趋势、本地草稿及手动云端同步。离线入口不依赖网络；未实现 Wood 光源、3D 或多光谱。
 
 V1.1 使用统一的紫色原生 Compose 界面，提供患者搜索/删除、手机相机拍照、照片复核和历史趋势。使用入口与改版说明见 [界面使用说明](docs/ui-refresh-guide.md)。
 

@@ -5,6 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BuildSmokeTest {
+    /** 验证 JVM 测试运行时能够加载应用包配置。 */
     @Test
     fun testRuntimeCanLoadApplicationPackage() {
         assertTrue(BuildConfig.APPLICATION_ID.isNotBlank())

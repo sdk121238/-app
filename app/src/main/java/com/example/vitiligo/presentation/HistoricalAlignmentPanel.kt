@@ -48,6 +48,7 @@ fun HistoricalAlignmentPanel(newer: CaptureRecord, older: CaptureRecord) {
     }
 }
 
+/** 按用户请求读取并配准两张照片，展示匹配结果与可调透明度叠图。 */
 @Composable
 private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
     val app = LocalContext.current.applicationContext as VitiligoApplication

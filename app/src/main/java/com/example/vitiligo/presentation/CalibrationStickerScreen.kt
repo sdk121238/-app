@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 展示贴片使用指导，并让用户选择保存位置后生成打印 PDF。 */
 @Composable
 fun CalibrationStickerScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -69,7 +70,7 @@ fun CalibrationStickerScreen(onBack: () -> Unit) {
     }
 }
 
-/** Render the canonical OpenCV marker at its specified physical size on an A4 PDF page. */
+/** 在 A4 PDF 上按指定实际尺寸绘制标准 OpenCV 标记，并释放绘图资源。 */
 private fun writeCalibrationPdf(context: Context, uri: Uri) {
     val dictionary = Objdetect.getPredefinedDictionary(Objdetect.DICT_4X4_50)
     val marker = Mat()
@@ -92,6 +93,7 @@ private fun writeCalibrationPdf(context: Context, uri: Uri) {
     }
 }
 
+/** 按实际毫米尺寸排布 ArUco 码、参考色块和打印核对说明。 */
 private fun drawSticker(canvas: Canvas, marker: Bitmap) {
     // PDF 坐标以 point 为单位；pt(mm) 将贴片尺寸精确换算到 72 point/in 的页面坐标系。
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK; textSize = 11f }
@@ -111,11 +113,13 @@ private fun drawSticker(canvas: Canvas, marker: Bitmap) {
     canvas.drawText("Target size: 54 × 28 mm. Verify the 20 mm marker edge with a ruler.", x0, y0 + mm(33.0), caption)
 }
 
+/** 绘制固定为 8 × 20 毫米的参考色块，供拍摄时校验颜色。 */
 private fun drawSwatch(canvas: Canvas, left: Float, top: Float, color: Int) {
     val paint = Paint().apply { this.color = color }
     canvas.drawRect(left, top, left + pt(8.0), top + pt(20.0), paint)
 }
 
+/** 将毫米换算为 PDF 的点坐标，保证贴片按实际尺寸绘制。 */
 private fun pt(mm: Double): Float = (mm * POINTS_PER_MM).toFloat()
 
 private const val POINTS_PER_MM = 72.0 / 25.4

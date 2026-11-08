@@ -6,7 +6,8 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PatientEntity::class, LesionEntity::class, CaptureEntity::class, UploadTaskEntity::class, CaptureDraftEntity::class], version = 4, exportSchema = false)
+@Database(entities = [PatientEntity::class, LesionEntity::class, CaptureEntity::class, UploadTaskEntity::class, CaptureDraftEntity::class,
+    RemoteResourceEntity::class, SyncOperationEntity::class, SyncValueEntity::class], version = 6, exportSchema = false)
 abstract class VitiligoDatabase : RoomDatabase() {
     /** 患者表访问对象。 */
     abstract fun patients(): PatientDao
@@ -18,10 +19,38 @@ abstract class VitiligoDatabase : RoomDatabase() {
     abstract fun uploads(): UploadTaskDao
     /** 持久化采集草稿表访问对象。 */
     abstract fun drafts(): DraftDao
+    /** 提供远端基线、持久化请求及同步状态的访问入口。 */
+    abstract fun sync(): SyncDao
 
     companion object {
+        /** 适配 API 1.1：保存出生信息，不保存计算所得年龄或医生展示摘要。 */
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            /** 添加患者联系与医生字段，并从有效完整生日回填出生年月。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE patients ADD COLUMN phoneNumber TEXT")
+                db.execSQL("ALTER TABLE patients ADD COLUMN gender TEXT")
+                db.execSQL("ALTER TABLE patients ADD COLUMN birthYearMonth TEXT")
+                db.execSQL("ALTER TABLE patients ADD COLUMN attendingDoctorId TEXT")
+                db.execSQL("UPDATE patients SET birthYearMonth = substr(birthDate, 1, 7) WHERE birthDate IS NOT NULL AND length(birthDate) = 10 AND birthDate GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'")
+            }
+        }
+        /** 只追加可空/默认值列及同步附表，旧照片和病例保持不变。 */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            /** 追加采集归档属性和同步状态表，为已有离线记录提供兼容默认值。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE captures ADD COLUMN source TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                db.execSQL("ALTER TABLE captures ADD COLUMN assetKind TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                db.execSQL("ALTER TABLE captures ADD COLUMN referenceOnly INTEGER")
+                db.execSQL("ALTER TABLE captures ADD COLUMN qualityNote TEXT")
+                db.execSQL("ALTER TABLE captures ADD COLUMN metadataJson TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("CREATE TABLE IF NOT EXISTS remote_resources (`key` TEXT NOT NULL, kind TEXT NOT NULL, resourceId TEXT NOT NULL, revision INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(`key`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_operations (`key` TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, body TEXT, idempotencyKey TEXT, etag TEXT, errorCode TEXT, PRIMARY KEY(`key`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_values (`key` TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(`key`))")
+            }
+        }
         /** 从数据库 3 升到 4：新增草稿表，保留全部患者、历史及队列。 */
         val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            /** 新建持久化草稿表，使未完成的采集在重启后仍可恢复。 */
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `capture_drafts` (`captureId` TEXT NOT NULL, `lesionId` TEXT NOT NULL, `imagePath` TEXT NOT NULL, `deviceModel` TEXT NOT NULL, `capturedAt` INTEGER NOT NULL, `editorState` TEXT, `referenceOnly` INTEGER NOT NULL, `qualityNote` TEXT, PRIMARY KEY(`captureId`))")
             }
@@ -29,6 +58,7 @@ abstract class VitiligoDatabase : RoomDatabase() {
 
         /** 从数据库 1 升到 2：仅添加可空颜色标定列，旧记录无需回填且不会丢失。 */
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            /** 为采集表追加可空颜色参考及校正字段，兼容已有历史记录。 */
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE captures ADD COLUMN calibrationColorReferences TEXT")
                 db.execSQL("ALTER TABLE captures ADD COLUMN calibrationSwatchRgb TEXT")
@@ -38,6 +68,7 @@ abstract class VitiligoDatabase : RoomDatabase() {
 
         /** 从数据库 2 升到 3：追加可空标注文本列，旧记录自然读取为 null，保留所有历史数据。 */
         val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            /** 为历史采集追加可空轮廓字段，旧记录保持无标注状态。 */
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE captures ADD COLUMN annotation TEXT")
             }

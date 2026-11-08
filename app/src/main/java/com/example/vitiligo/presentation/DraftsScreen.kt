@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
+/** 展示持久化草稿，恢复前校验有效性，并在确认后丢弃草稿。 */
 @Composable
 fun DraftsScreen(onResume: (String, String) -> Unit, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as VitiligoApplication

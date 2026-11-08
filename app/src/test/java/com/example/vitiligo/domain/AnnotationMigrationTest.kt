@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AnnotationMigrationTest {
+    /** 验证版本升级仅增加可空标注列，不破坏旧采集数据。 */
     @Test fun migrationTwoToThreeOnlyAddsNullableAnnotationColumn() {
         val statements = mutableListOf<String>()
         val database = Proxy.newProxyInstance(

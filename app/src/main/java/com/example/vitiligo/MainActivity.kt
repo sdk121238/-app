@@ -19,6 +19,7 @@ import com.example.vitiligo.presentation.components.*
 import com.example.vitiligo.presentation.theme.VitiligoTheme
 
 class MainActivity : ComponentActivity() {
+    /** 设置系统栏与边到边布局，并挂载 Compose 应用入口。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 固定浅色背景配深色系统图标，Android 15 边到边布局也使用同一套安全区策略。
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** 订阅认证会话，切换登录页或当前账号的导航界面。 */
 @Composable
 fun VitiligoApp() {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as VitiligoApplication
@@ -51,6 +53,7 @@ private fun AuthenticatedApp(session: com.example.vitiligo.domain.auth.AuthSessi
             route == "patients" || route.startsWith("patient/") || route.startsWith("history/") -> "patients"
             else -> "home"
         }
+        /** 切换顶层页面时清理详情栈，并避免重复打开当前页面。 */
         fun navigateTop(destination: String) {
             if (route == destination) return
             navController.navigate(destination) {

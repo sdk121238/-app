@@ -22,7 +22,9 @@ class OfflineAuthRepository(private val store: OfflineSessionStore) : AuthReposi
         require(request.requestedRole != AccountRole.GUEST) { "访客请使用直接离线入口" }
         enter(account, request.requestedRole)
     }
+    /** 以本机访客身份进入离线工作区。 */
     override suspend fun continueOffline() = mutex.withLock { enter("本机访客", AccountRole.GUEST) }
+    /** 生成新的离线会话摘要并持久化后发布。 */
     private suspend fun enter(account: String, role: AccountRole) {
         val session = AuthSession(UUID.randomUUID().toString(),
             AccountProfile("offline-${UUID.randomUUID()}", account, account, role), true, System.currentTimeMillis())
@@ -34,6 +36,8 @@ class OfflineAuthRepository(private val store: OfflineSessionStore) : AuthReposi
         store.save(session)
         mutable.value = session
     }
+    /** 清除离线摘要并通知会话订阅者。 */
     override suspend fun logout() = mutex.withLock { publish(null) }
+    /** 离线身份无需刷新凭据，此入口保持当前会话。 */
     override suspend fun refreshSession() { /* 离线身份没有过期凭证，不发送刷新请求。 */ }
 }

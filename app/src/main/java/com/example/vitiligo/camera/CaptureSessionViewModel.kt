@@ -19,6 +19,8 @@ data class CaptureSessionUiState(val draft: CaptureDraftEntity? = null, val load
     val takingPhoto: Boolean = false, val pickingPhoto: Boolean = false)
 
 class CaptureSessionViewModel(private val app: VitiligoApplication, private val lesionId: String, private val draftId: String?) : ViewModel() {
+    // 捕获创建时工作区；退出/切换身份后旧回调不能写入另一个账号。
+    private val workspace = app.workspace
     private val mutable = MutableStateFlow(CaptureSessionUiState())
     val state = mutable.asStateFlow()
     private val editorMutex = Mutex()
@@ -28,6 +30,7 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
     private data class PendingPhoto(val path: String, val device: String, val referenceOnly: Boolean, val qualityNote: String?)
     private var pendingCapture: PendingPhoto? = null
     private var restoredImportUri: Uri? = null
+    /** 展示采集错误并解除拍照占用，使用户能够重试。 */
     fun reportError(message: String) {
         mutable.value = mutable.value.copy(error = message,
             busy = if (state.value.takingPhoto) false else state.value.busy, takingPhoto = false)
@@ -45,6 +48,7 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
         mutable.value = mutable.value.copy(pickingPhoto = true, error = null)
         return true
     }
+    /** 结束相册选择状态，使界面恢复拍摄入口。 */
     fun cancelPhotoSelection() { mutable.value = mutable.value.copy(pickingPhoto = false) }
 
     /**
@@ -62,7 +66,7 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
             var handedOff = false
             try {
                 withContext(Dispatchers.IO) {
-                    photo = GalleryPhotoImporter.import(app.contentResolver, uri, File(app.filesDir, "captures"))
+                    photo = GalleryPhotoImporter.import(app.contentResolver, uri, workspace.directory)
                 }
                 currentCoroutineContext().ensureActive()
                 val path = requireNotNull(photo).absolutePath
@@ -81,10 +85,10 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
     init {
         viewModelScope.launch {
             try {
-                val lesion = app.lesions.get(lesionId) ?: error("病灶不存在，请返回患者档案")
-                val patient = app.patients.get(lesion.patientId) ?: error("患者不存在")
-                val reference = app.captures.observeForLesion(lesionId).first().firstOrNull()?.imagePath
-                val draft = draftId?.let { app.drafts.get(it) ?: error("草稿已完成或已删除") }
+                val lesion = workspace.lesions.get(lesionId) ?: error("病灶不存在，请返回患者档案")
+                val patient = workspace.patients.get(lesion.patientId) ?: error("患者不存在")
+                val reference = workspace.captures.observeForLesion(lesionId).first().firstOrNull()?.imagePath
+                val draft = draftId?.let { workspace.drafts.get(it) ?: error("草稿已完成或已删除") }
                 require(draft == null || draft.lesionId == lesionId) { "草稿不属于当前病灶" }
                 pendingEditor = draft?.editorState; lastEditor = pendingEditor
                 mutable.value = CaptureSessionUiState(draft = draft, loading = false,
@@ -94,6 +98,7 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
             restoredImportUri?.let { uri -> restoredImportUri = null; importPhoto(uri) }
         }
     }
+    /** 接收已落盘照片并登记草稿，登记失败时保留待重试信息。 */
     fun captured(path: String, device: String, referenceOnly: Boolean) {
         if (mutable.value.busy && !mutable.value.takingPhoto) return
         pendingCapture = PendingPhoto(path, device, referenceOnly,
@@ -107,13 +112,16 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
             } finally { mutable.value = mutable.value.copy(busy = false) }
         }
     }
+    /** 为待接收照片创建草稿，成功后移交文件并清空临时会话状态。 */
     private suspend fun registerPendingPhoto() {
         val photo = requireNotNull(pendingCapture)
-        val draft = app.drafts.create(lesionId, photo.path, photo.device, photo.referenceOnly, photo.qualityNote)
+        val draft = workspace.drafts.create(lesionId, photo.path, photo.device, photo.referenceOnly, photo.qualityNote)
         pendingEditor = null; lastEditor = null; pendingCapture = null
         mutable.value = mutable.value.copy(draft = draft, completed = null, pendingPhoto = null)
     }
+    /** 重试登记已保存的照片，避免重新拍摄或导入。 */
     fun retryRegistration() = runOperation { if (pendingCapture != null) registerPendingPhoto() }
+    /** 更新会话内的编辑快照，并防抖保存以减少频繁写入。 */
     fun editorChanged(snapshot: String) {
         if (state.value.completed != null || state.value.draft == null || snapshot == pendingEditor) return
         pendingEditor = snapshot
@@ -127,31 +135,37 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
             } catch (e: Exception) { mutable.value = mutable.value.copy(error = "编辑草稿未能保存：${e.message}") }
         }
     }
+    /** 串行写入尚未保存的最新快照，避免并发或重复更新。 */
     private suspend fun persistEditor() = editorMutex.withLock {
         val draft = state.value.draft ?: return@withLock
         val value = pendingEditor ?: return@withLock
-        if (value != lastEditor) { app.drafts.saveEditor(draft.captureId, value); lastEditor = value }
+        if (value != lastEditor) { workspace.drafts.saveEditor(draft.captureId, value); lastEditor = value }
     }
+    /** 确认照片已登记并保存最新编辑，再执行离开回调。 */
     fun leave(after: () -> Unit) = runOperation {
         require(pendingCapture == null) { "请先重试登记照片，确认草稿保存成功后再退出。" }
         editorJob?.cancelAndJoin(); persistEditor(); after()
     }
+    /** 保存当前草稿并重置编辑会话，为重新采集准备界面。 */
     fun retake() = runOperation {
         editorJob?.cancelAndJoin(); persistEditor()
         mutable.value = mutable.value.copy(draft = null, error = null)
         pendingEditor = null; lastEditor = null
     }
+    /** 保存最新编辑并将草稿提交为仅照片记录。 */
     fun photoOnly() = runOperation {
         val draft = state.value.draft ?: return@runOperation
-        editorJob?.cancelAndJoin(); persistEditor(); app.drafts.savePhotoOnly(draft.captureId)
+        editorJob?.cancelAndJoin(); persistEditor(); workspace.drafts.savePhotoOnly(draft.captureId)
         mutable.value = mutable.value.copy(completed = "照片已保存，尚未完成定量分析。可在历史记录中查看。")
     }
+    /** 保存编辑后提交标定、轮廓与分析结果，生成完成提示。 */
     fun complete(calibration: CalibrationInfo, analysis: AnalysisResult, annotation: LesionAnnotation) = runOperation {
         val draft = state.value.draft ?: return@runOperation
         editorJob?.cancelAndJoin(); persistEditor()
-        app.drafts.complete(draft.captureId, calibration, analysis, annotation)
+        workspace.drafts.complete(draft.captureId, calibration, analysis, annotation)
         mutable.value = mutable.value.copy(completed = "原图、轮廓与分析结果已保存。\n面积：${analysis.areaMm2?.let { "%.2f".format(it) } ?: "—"} mm²\n综合色差 ΔE：${analysis.colorDifference?.let { "%.2f".format(it) } ?: "—"}")
     }
+    /** 互斥执行会话操作，统一处理忙碌状态、取消和错误提示。 */
     private fun runOperation(block: suspend () -> Unit) {
         if (state.value.busy || state.value.loading) return
         mutable.value = mutable.value.copy(busy = true, error = null)

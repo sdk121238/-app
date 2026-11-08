@@ -14,9 +14,12 @@ class OfflineAuthRepositoryTest {
     private class Store : OfflineSessionStore {
         var saved: AuthSession? = null
         var fail = false
+        /** 读取内存会话，隔离磁盘依赖。 */
         override fun load() = saved
+        /** 保存会话并支持模拟写盘失败，验证状态发布时机。 */
         override suspend fun save(session: AuthSession?) { if (fail) error("磁盘失败"); saved = session }
     }
+    /** 验证离线登录允许空密码，且只保存未经服务端验证的身份。 */
     @Test fun loginAcceptsEmptyPasswordAndPersistsOnlyUnverifiedProfile() = runTest {
         val store = Store(); val repo = OfflineAuthRepository(store)
         repo.login(LoginRequest("  doctor01  ", "secret", AccountRole.HOSPITAL_STAFF))
@@ -30,6 +33,7 @@ class OfflineAuthRepositoryTest {
         repo.login(LoginRequest("patient", ""))
         assertEquals(AccountRole.PATIENT, repo.session.value?.profile?.role)
     }
+    /** 验证访客切换、刷新和退出均不访问网络或删除业务数据。 */
     @Test fun guestRefreshAndLogoutHaveNoNetworkOrDataDeletion() = runTest {
         val store = Store(); val repo = OfflineAuthRepository(store)
         repo.continueOffline(); val guest = repo.session.value
@@ -37,6 +41,7 @@ class OfflineAuthRepositoryTest {
         repo.refreshSession(); assertEquals(guest, repo.session.value)
         repo.logout(); assertNull(repo.session.value); assertNull(OfflineAuthRepository(store).session.value)
     }
+    /** 验证持久化失败时不会向调用方报告登录或退出成功。 */
     @Test fun failedPersistenceDoesNotClaimLoginOrLogoutSuccess() = runTest {
         val store = Store(); val repo = OfflineAuthRepository(store)
         store.fail = true
@@ -47,22 +52,27 @@ class OfflineAuthRepositoryTest {
         try { repo.logout(); fail() } catch (_: IllegalStateException) { }
         assertEquals(before, repo.session.value)
     }
+    /** 验证在线会话缓存不能被误恢复成离线身份。 */
     @Test fun onlineStoredSessionIsNotRestoredAsOfflineIdentity() {
         val store = Store()
         store.saved = AuthSession("id", AccountProfile("id", "a", "A", AccountRole.PATIENT), false, 1)
         assertNull(OfflineAuthRepository(store).session.value)
     }
+    /** 验证请求与响应的调试输出不会泄露密码或令牌。 */
     @Test fun requestAndServerResponseDoNotPrintSecrets() {
         assertFalse(LoginRequest("a", "secret").toString().contains("secret"))
         val profile = AccountProfile("id", "a", "A", AccountRole.PATIENT)
         assertFalse(AuthenticationResponse(profile, "access-secret", "refresh-secret", 1).toString().contains("secret"))
     }
+    /** 验证退出在写盘后被取消时仍能发布已退出状态。 */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun cancellingLogoutAfterDiskWriteStillPublishesLoggedOutState() = runTest {
         val started = CompletableDeferred<Unit>(); val finish = CompletableDeferred<Unit>()
         val store = object : OfflineSessionStore {
             var saved: AuthSession? = null
+            /** 读取用于取消场景的内存会话。 */
             override fun load() = saved
+            /** 写入退出状态后触发取消，模拟磁盘成功而协程中断的边界。 */
             override suspend fun save(session: AuthSession?) {
                 saved = session
                 if(session == null) { started.complete(Unit); finish.await() }

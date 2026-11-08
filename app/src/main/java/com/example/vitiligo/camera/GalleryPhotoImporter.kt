@@ -16,6 +16,7 @@ import java.io.IOException
  * 复核、标注、历史对齐都使用同一张无 EXIF 旋转的 PNG，避免坐标错位。
  */
 internal object GalleryPhotoImporter {
+    /** 校验图片 URI 并读取内容，在应用目录创建可长期使用的分析副本。 */
     fun import(resolver: ContentResolver, uri: Uri, directory: File): File {
         require(uri.scheme == "content") { "请选择系统相册或文件选择器中的图片" }
         val type = resolver.getType(uri)
@@ -24,6 +25,7 @@ internal object GalleryPhotoImporter {
         return createGalleryPhoto(directory, input) { raw, output -> normalize(raw, output) }
     }
 
+    /** 受限解码后统一为 sRGB 和正确朝向，写入 PNG 并释放临时位图。 */
     internal fun normalize(raw: File, output: File) {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(raw.absolutePath, bounds)

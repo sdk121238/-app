@@ -9,29 +9,42 @@ import kotlinx.coroutines.flow.map
 
 /** 患者存储适配器。 */
 class RoomPatientRepository(private val dao: PatientDao) : PatientRepository {
+    /** 持久化患者领域对象，供后续读取与同步使用。 */
     override suspend fun save(patient: Patient) = dao.upsert(patient.toEntity())
+    /** 按标识读取单条患者，不存在时返回空值。 */
     override suspend fun get(id: String) = dao.get(id)?.toDomain()
+    /** 订阅患者列表，数据变化后推送最新排序结果。 */
     override fun observeAll(): Flow<List<Patient>> = dao.observeAll().map { list -> list.map { it.toDomain() } }
 }
 
 /** 病灶存储适配器。 */
 class RoomLesionRepository(private val dao: LesionDao) : LesionRepository {
+    /** 持久化病灶领域对象，供后续读取与同步使用。 */
     override suspend fun save(lesion: Lesion) = dao.upsert(lesion.toEntity())
+    /** 按标识读取单条病灶，不存在时返回空值。 */
     override suspend fun get(id: String) = dao.get(id)?.toDomain()
+    /** 订阅指定患者的病灶，按最近更新时间展示。 */
     override fun observeForPatient(patientId: String): Flow<List<Lesion>> = dao.observeForPatient(patientId).map { list -> list.map { it.toDomain() } }
 }
 
 /** 采集与分析结果存储适配器。 */
 class RoomCaptureRepository(private val dao: CaptureDao) : CaptureRepository {
+    /** 持久化采集领域对象，供后续读取与同步使用。 */
     override suspend fun save(record: CaptureRecord) = dao.upsert(record.toEntity())
+    /** 按标识读取单条采集，不存在时返回空值。 */
     override suspend fun get(id: String) = dao.get(id)?.toDomain()
+    /** 订阅指定病灶的采集历史，按拍摄时间倒序展示。 */
     override fun observeForLesion(lesionId: String): Flow<List<CaptureRecord>> = dao.observeForLesion(lesionId).map { list -> list.map { it.toDomain() } }
 }
 
 /** 离线同步队列存储适配器。 */
 class RoomUploadQueueRepository(private val dao: UploadTaskDao) : UploadQueueRepository {
+    /** 保存待上传任务，使采集稍后可以继续同步。 */
     override suspend fun enqueue(task: UploadTask) = dao.upsert(task.toEntity())
+    /** 订阅待处理及失败任务，供队列展示与重试使用。 */
     override fun observePending(): Flow<List<UploadTask>> = dao.observePending().map { list -> list.map { it.toDomain() } }
+    /** 记录上传错误并增加尝试次数，供后续重试和提示使用。 */
     override suspend fun markFailed(id: String, error: String) = dao.markFailed(id, error)
+    /** 标记上传完成并清除上次错误。 */
     override suspend fun markUploaded(id: String) = dao.markUploaded(id)
 }

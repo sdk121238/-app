@@ -31,7 +31,7 @@ data class MarkerDetectionResult(
     val colorCorrection: ColorCorrection? = null,
     val failureReason: String? = null,
 ) {
-    val detected: Boolean get() = markerId == TARGET_ID && pixelsPerMm != null
+    val detected: Boolean /** 仅目标编号匹配且尺度可用时认定标定成功。 */ get() = markerId == TARGET_ID && pixelsPerMm != null
 
     companion object {
         const val TARGET_ID = 0
@@ -39,7 +39,7 @@ data class MarkerDetectionResult(
     }
 }
 
-/** Detect exactly one expected fiducial and sample the target's three rectified neutral patches. */
+/** 检测唯一的目标标记，并采样透视展开后的三块中性参考色。 */
 fun detectCalibrationTarget(bitmap: Bitmap): MarkerDetectionResult = runCatching {
     val rgba = Mat()
     val gray = Mat()
@@ -79,7 +79,7 @@ fun detectCalibrationTarget(bitmap: Bitmap): MarkerDetectionResult = runCatching
         // 用四边形面积平方根减轻轻度透视对单边测量的影响；极端倾斜由实时门控另行提示。
         val pixelsPerMm = sqrt(areaPx) / MarkerDetectionResult.MARKER_EDGE_MM
 
-        // Map the tag corners to their known location inside the full target, then rectify all patches.
+        // 将标记角点映射到整张标定贴中的已知位置，再展开所有参考色块。
         val destination = listOf(
             Point(2.0 * RECTIFY_PX_PER_MM, 4.0 * RECTIFY_PX_PER_MM),
             Point(22.0 * RECTIFY_PX_PER_MM, 4.0 * RECTIFY_PX_PER_MM),
@@ -108,13 +108,14 @@ fun detectCalibrationTarget(bitmap: Bitmap): MarkerDetectionResult = runCatching
     }
 }.getOrElse { error -> MarkerDetectionResult(failureReason = "标定贴分析失败：${error.message ?: "未知原因"}") }
 
-/** Apply the fitted per-channel sRGB engineering correction and clamp to byte range. */
+/** 应用拟合的逐通道 sRGB 工程校正，并将结果限制在 0～255。 */
 fun ColorCorrection.apply(color: RgbColor): RgbColor = RgbColor(
     (redScale * color.r + redOffset).toInt().coerceIn(0, 255),
     (greenScale * color.g + greenOffset).toInt().coerceIn(0, 255),
     (blueScale * color.b + blueOffset).toInt().coerceIn(0, 255),
 )
 
+/** 在展开后的参考色块内部采样平均 RGB，越界时返回无效样本。 */
 private fun sampleSwatch(rectified: Mat, leftMm: Int): RgbColor {
     val pxPerMm = RECTIFY_PX_PER_MM.toInt()
     val marginMm = 1
@@ -134,10 +135,12 @@ private fun sampleSwatch(rectified: Mat, leftMm: Int): RgbColor {
     }
 }
 
+/** 检查三档中性样本并拟合各通道线性校正，退化时放弃校正。 */
 private fun fitNeutralCorrection(samples: List<RgbColor>): ColorCorrection? {
     // 三个灰阶样本必须递增且有足够间隔；退化拟合直接判为不可校正，避免生成放大噪声的系数。
     if (samples.size != 3 || samples.any { it.r !in 0..255 || it.g !in 0..255 || it.b !in 0..255 }) return null
     val targets = intArrayOf(16, 128, 240)
+    /** 拟合单通道增益和偏移，拒绝低对比或异常放大的系数。 */
     fun fit(observed: List<Int>): Pair<Double, Double>? {
         if (observed[1] - observed[0] < MIN_SWATCH_SEPARATION || observed[2] - observed[1] < MIN_SWATCH_SEPARATION) return null
         val meanX = observed.average()
@@ -157,13 +160,14 @@ private fun fitNeutralCorrection(samples: List<RgbColor>): ColorCorrection? {
     return ColorCorrection(red.first, red.second, green.first, green.second, blue.first, blue.second)
 }
 
+/** 用角点多边形面积估计标记尺度，减轻轻度透视的影响。 */
 private fun polygonArea(points: List<Point>): Double = abs(points.indices.sumOf { index ->
     val current = points[index]
     val next = points[(index + 1) % points.size]
     current.x * next.y - next.x * current.y
 }) / 2.0
 
-/** Solve the four-point projective mapping because OpenCV 5's Java API omits the legacy helper. */
+/** 求解四点透视映射，补充 OpenCV 5 Java API 未提供的旧版辅助方法。 */
 internal fun setPerspectiveTransform(source: List<Point>, destination: List<Point>, output: Mat) {
     // 四组对应点可建立 8 个线性方程，固定矩阵末项为 1；部分 OpenCV Java 版本不暴露原生求解 helper。
     val equations = Array(8) { DoubleArray(9) }

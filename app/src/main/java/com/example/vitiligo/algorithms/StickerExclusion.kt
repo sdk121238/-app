@@ -7,6 +7,7 @@ import org.opencv.core.Mat
 import org.opencv.core.Point
 import kotlin.math.abs
 
+/** 根据标记四角推算整张贴片的原图边界，供病灶分割排除参考色块。 */
 internal fun stickerExclusion(corners: List<ImagePoint>): List<ImagePoint> {
     if (corners.size != 4) return emptyList()
     val h = Mat()

@@ -83,6 +83,7 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val factory = remember(app, lesionId, draftId) { object : androidx.lifecycle.ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
+        /** 创建绑定当前病灶与草稿的会话模型，供页面恢复采集状态。 */
         override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = CaptureSessionViewModel(app, lesionId, draftId) as T
     } }
     val vm: CaptureSessionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "capture-$lesionId-${draftId ?: "new"}", factory = factory)
@@ -173,13 +174,17 @@ private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack:
     var undo by remember { mutableStateOf<List<EditorDraftSnapshot>>(emptyList()) }
     var imageSize by remember { mutableStateOf(IntSize.Zero) }
     val working = segmenting || calculating
+    /** 将当前编辑状态交给会话保存，支持退出和旋转后恢复。 */
     fun snapshot() = onEditorState(editor.encode())
+    /** 等待分割或计算结束后保存快照并返回。 */
     fun leave() { if (!working) { snapshot(); onBack() } }
+    /** 记录有限撤销历史并替换轮廓，同时撤销旧的确认状态。 */
     fun changeContour(next: List<ImagePoint>, source: String? = editor.segmentationVersion, edited: Boolean = true) {
         undo = (undo + editor).takeLast(30)
         editor = editor.copy(points = next, segmentationVersion = source, edited = edited, confirmed = false)
         selected = null
     }
+    /** 使用种子、容差和贴片排除区域生成轮廓建议，失败时开放手动修正。 */
     fun segment() {
         val image = bitmap ?: return
         if (working || !marker.finished || !openCvReady) return
@@ -222,6 +227,7 @@ private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack:
                         detectTapGestures { tap ->
                             if (working || referenceOnly || imageSize.width == 0 || imageSize.height == 0) return@detectTapGestures
                             val point = ImagePoint((tap.x*image.width/imageSize.width).coerceIn(0f,image.width.toFloat()), (tap.y*image.height/imageSize.height).coerceIn(0f,image.height.toFloat()))
+                            /** 寻找距本次点击最近的轮廓顶点，供选择、插入和删除使用。 */
                             fun closest() = editor.points.indices.minByOrNull { val p=editor.points[it]; (p.x-point.x)*(p.x-point.x)+(p.y-point.y)*(p.y-point.y) }
                             when (mode) {
                                 "scale" -> if (marker.result?.detected != true) editor = editor.copy(scale = if (editor.scale.size >= 2) listOf(point) else editor.scale+point)
@@ -236,6 +242,7 @@ private fun CaptureReviewScreen(imagePath: String, openCvReady: Boolean, onBack:
                     }) {
                     Image(image.asImageBitmap(), "采集原图", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                     Canvas(Modifier.fillMaxSize()) {
+                        /** 将原图坐标缩放到画布坐标，使轮廓和参考点与照片对齐。 */
                         fun p(v: ImagePoint) = Offset(v.x*size.width/image.width,v.y*size.height/image.height)
                         if (editor.points.size >= 2) {
                             val path=Path().apply { moveTo(p(editor.points[0]).x,p(editor.points[0]).y);editor.points.drop(1).forEach { val q=p(it);lineTo(q.x,q.y) };if(editor.points.size>=3)close() }

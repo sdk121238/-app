@@ -266,6 +266,7 @@ class RemoteAuthCore(private val transport: HttpApiTransport,
         try { persist(next) }
         catch (e: java.io.IOException) {
             credentials = credentials?.let { uncertain(it) }
+            onPublished(mutable.value)
             throw e
         }
     }

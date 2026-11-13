@@ -13,10 +13,12 @@ class ConnectedAuthRepository(context: Context, private val offline: AuthReposit
     private val settings: BackendSettings) : AuthRepository, ApiExecutor {
     private val applicationContext = context.applicationContext
     private val mutable = MutableStateFlow<AuthSession?>(null)
+    private val reauthentication = MutableStateFlow<String?>(null)
     override val session = mutable.asStateFlow()
+    internal val reauthenticationSessionId = reauthentication.asStateFlow()
     override val offlineMode = false
     private var coreBase = settings.baseUrl
-    private var core = create(coreBase).also { mutable.value = it.session.value }
+    private var core: RemoteAuthCore = create(coreBase).also { publish(it.session.value, it.requiresLogin) }
     init { settings.registerGuard { mutable.value != null } }
     /** 网络轮换结果不明时提示重新登录，原采集会话仍可供本地工作区使用。 */
     val requiresLogin: Boolean get() = core.requiresLogin
@@ -33,14 +35,23 @@ class ConnectedAuthRepository(context: Context, private val offline: AuthReposit
             operation { it.boundToSession(expectedSessionId).downloadSigned(url, destination) }
     }
     /** 为指定服务器组合传输层、加密凭据和会话发布回调。 */
-    private fun create(base: String) = RemoteAuthCore(HttpApiTransport(base, allowHttp = BuildConfig.DEBUG),
-        EncryptedCredentialStore(applicationContext, base), offline) { mutable.value = it }
+    private fun create(base: String): RemoteAuthCore = RemoteAuthCore(HttpApiTransport(base, allowHttp = BuildConfig.DEBUG),
+        EncryptedCredentialStore(applicationContext, base), offline) { publish(it, core.requiresLogin) }
+
+    private fun publish(session: AuthSession?, requiresLogin: Boolean) {
+        reauthentication.value = session?.sessionId?.takeIf { requiresLogin }
+        mutable.value = session
+    }
     /** 固定操作期间的服务器与认证核心，并在结束时释放切换限制。 */
     private suspend fun <T> operation(block: suspend (RemoteAuthCore) -> T): T {
         val base = settings.begin()
         try {
             val selected = synchronized(settings.lock) {
-                if (base != coreBase) { core = create(base); coreBase = base; mutable.value = core.session.value }
+                if (base != coreBase) {
+                    core = create(base)
+                    coreBase = base
+                    publish(core.session.value, core.requiresLogin)
+                }
                 core
             }
             return block(selected)

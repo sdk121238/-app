@@ -57,7 +57,7 @@ fun CalibrationStickerScreen(onBack: () -> Unit) {
         PageHeading("标定贴与拍摄指导", "标准采集准备", onBack)
         InfoCard("01 · 打印标准贴片", "规格 54 × 28 mm；ArUco DICT_4X4_50 ID 0，码边长 20 mm；黑、灰、白参考块各 8 × 20 mm。打印后用尺核对码的边长。")
         InfoCard("02 · 放在病灶附近", "让完整贴片与病灶处于同一拍摄平面，避开弯折、遮挡和反光。黑、灰、白参考块需一同入镜。")
-        InfoCard("03 · 根据提示调整", "手机相机会提示曝光、清晰度与稳定性；识别到贴片后还可检查尺寸、角度和参考块。无贴片时仍可拍照，分析时需要手动标定。")
+        InfoCard("03 · 根据提示调整", "手机相机会提示曝光、清晰度与稳定性；识别到贴片后还可检查尺寸、角度和参考块。没有合格贴片时可拍参考照，不计算面积和色差。")
         Text("打印时必须使用 100% 实际尺寸。不同打印机和材料会改变颜色块的反射值；未测量前仅用于工程验证，不是临床色彩标准。")
         Text("贴片材料与皮肤接触安全性需另行确认。初次请用尺测量打印出来的 20 mm 标记边长。", style = MaterialTheme.typography.bodySmall)
         if (!app.openCvReady) Text("OpenCV 初始化失败；无法生成有效 ArUco 码，请重启应用或检查安装包。", color = MaterialTheme.colorScheme.error)

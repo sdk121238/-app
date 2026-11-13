@@ -7,8 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -23,12 +23,21 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.vitiligo.VitiligoApplication
 import com.example.vitiligo.algorithms.RegistrationResult
@@ -52,12 +61,19 @@ fun HistoricalAlignmentPanel(newer: CaptureRecord, older: CaptureRecord) {
 @Composable
 private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
+    val previewHeight = LocalConfiguration.current.screenHeightDp.dp * 0.5f
+    val photoAspect by produceState(4f / 3f, newer.imagePath, older.imagePath) {
+        value = withContext(Dispatchers.IO) {
+            alignmentPhotoAspect(newer.imagePath) ?: alignmentPhotoAspect(older.imagePath) ?: 4f / 3f
+        }
+    }
     var request by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var reference by remember { mutableStateOf<Bitmap?>(null) }
     var result by remember { mutableStateOf<RegistrationResult?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var alpha by remember { mutableFloatStateOf(0.5f) }
+    var split by remember { mutableFloatStateOf(0.5f) }
 
     LaunchedEffect(request) {
         if (request == 0) return@LaunchedEffect
@@ -97,9 +113,27 @@ private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
 
     OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("最近两次 · 平面配准", style = MaterialTheme.typography.titleLarge)
-            Text("以最近照片为参考，将较早照片进行特征匹配并叠加。", style = MaterialTheme.typography.bodySmall)
-            Button(enabled = !busy, onClick = {
+            Text("原图滑块对比", style = MaterialTheme.typography.titleLarge)
+            Text("左侧较早 · 右侧较晚 · 原图未配准", style = MaterialTheme.typography.bodySmall)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.heightIn(max = previewHeight).aspectRatio(photoAspect).drawWithContent {
+                    drawContent()
+                    val x = size.width * split
+                    if (split > 0f && split < 1f) {
+                        drawLine(Color.Black, Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
+                        drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    }
+                }) {
+                    CapturePhoto(newer.imagePath, Modifier.matchParentSize(), "较晚原图", maxDimension = 1000)
+                    CapturePhoto(older.imagePath, Modifier.matchParentSize().drawWithContent {
+                        clipRect(right = size.width * split) { this@drawWithContent.drawContent() }
+                    }, "较早原图", maxDimension = 1000)
+                }
+            }
+            Slider(split, { split = it }, modifier = Modifier.semantics { contentDescription = "原图对比滑块" })
+            Text("所选两次 · 平面配准", style = MaterialTheme.typography.titleMedium)
+            Text("以较晚照片为参考，通过图像特征匹配生成叠加。", style = MaterialTheme.typography.bodySmall)
+            Button(enabled = app.openCvReady && !busy, onClick = {
                 // 点击即禁用按钮，避免同一帧重复提交。
                 busy = true
                 reference = null
@@ -108,6 +142,7 @@ private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
                 alpha = 0.5f
                 request++
             }) { Text(if (busy) "正在读取并配准…" else "运行历史配准") }
+            if (!app.openCvReady) Text("当前无法运行配准，可使用原图滑块对比。", style = MaterialTheme.typography.bodySmall)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             result?.let { registration ->
                 Text(registration.message, color = if (registration.success) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
@@ -115,19 +150,28 @@ private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
                 val base = reference
                 val overlay = registration.aligned
                 if (base != null && overlay != null) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(base.width.toFloat() / base.height)) {
-                        Image(base.asImageBitmap(), "最近照片参考图", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                        Image(overlay.asImageBitmap(), "配准后的较早照片", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, alpha = alpha)
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.heightIn(max = previewHeight).aspectRatio(base.width.toFloat() / base.height)) {
+                            Image(base.asImageBitmap(), "较晚照片参考图", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+                            Image(overlay.asImageBitmap(), "配准后的较早照片", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds, alpha = alpha)
+                        }
                     }
                     Text("较早照片叠加不透明度 ${(alpha * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
                     Slider(value = alpha, onValueChange = { alpha = it }, valueRange = 0f..1f)
                 }
             }
-            Text("仅为平面视觉对齐。皮肤曲面、姿态、光照和病灶变化可能造成偏差；通过检查也不代表像素级真实对应或临床真值，不能据此判断疗效或测量变化。透明区域表示较早照片未覆盖。",
+            Text("配准叠图仅供观察构图。皮肤曲面、姿态和光照可能造成偏差。透明区域表示较早照片未覆盖。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
+
+/** 原图对比与配准均以较晚照片的尺寸为参考。 */
+private fun alignmentPhotoAspect(path: String): Float? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth.toFloat() / bounds.outHeight else null
+}.getOrNull()
 
 /** 先读尺寸再按二次幂采样，最后精确缩至最长边 1000，禁止全尺寸照片进入配准。 */
 private fun loadAlignmentBitmap(path: String): Bitmap {

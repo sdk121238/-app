@@ -3,10 +3,6 @@ package com.example.vitiligo.camera
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,26 +19,35 @@ import androidx.camera.view.PreviewView.ImplementationMode
 import androidx.camera.view.PreviewView.ScaleType
 import androidx.camera.view.transform.CoordinateTransform
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import com.example.vitiligo.VitiligoApplication
+import com.example.vitiligo.domain.model.LesionAnnotation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,23 +55,26 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * 仅使用手机 CameraX 采集，沿用原图复核与保存流程。
  * 仅参考照片通过独立回调交给父流程；父流程应将草稿标记为 referenceOnly，禁用定量分析。
  */
 @Composable
-fun CameraCaptureScreen(
+internal fun CameraCaptureScreen(
     openCvReady: Boolean,
     onCaptured: (String, String) -> Unit,
     onCameraError: (String) -> Unit,
     onBack: () -> Unit,
+    identity: CaptureIdentity,
     referencePath: String? = null,
-    contextLabel: String = "",
-    onReferenceCaptured: ((String, String) -> Unit)? = null,
+    onReferenceCaptured: ((String, String, ReferenceCaptureReason) -> Unit)? = null,
     sessionBusy: Boolean = false,
     onCaptureStarted: () -> Boolean = { true },
     onImportPhoto: (() -> Unit)? = null,
+    referenceAnnotation: LesionAnnotation? = null,
+    onGatedCaptured: ((String, String, Boolean) -> Unit)? = null,
 ) {
     val screenActive = remember { AtomicBoolean(true) }
     var captureBusy by remember { mutableStateOf(false) }
@@ -79,77 +87,109 @@ fun CameraCaptureScreen(
         }
     }
     val currentCaptured by rememberUpdatedState(onCaptured)
+    val currentGatedCaptured by rememberUpdatedState(onGatedCaptured)
     val currentReferenceCaptured by rememberUpdatedState(onReferenceCaptured)
     val currentError by rememberUpdatedState(onCameraError)
     val currentCaptureStarted by rememberUpdatedState(onCaptureStarted)
+    var showCaptureHelp by rememberSaveable { mutableStateOf(false) }
     var ghostEnabled by rememberSaveable(referencePath) { mutableStateOf(true) }
-    var ghostAlpha by rememberSaveable { mutableFloatStateOf(0.3f) }
+    var ghostAlpha by rememberSaveable { mutableFloatStateOf(0.18f) }
+    var showGuide by rememberSaveable { mutableStateOf(false) }
     var showGhostSettings by rememberSaveable { mutableStateOf(false) }
+    val guide = remember(identity.bodySite) { bodyFramingGuidance(identity.bodySite) }
     // 原图只在 IO 线程按尺寸采样；路径变化时不展示上一张照片。
-    val reference by produceState<Pair<String, Bitmap?>?>(null, referencePath) {
-        value = null
-        if (!referencePath.isNullOrBlank()) {
-            value = referencePath to withContext(Dispatchers.IO) { loadReferencePreview(referencePath) }
+    val reference by key(referencePath, referenceAnnotation) {
+        produceState<Pair<String, ReferencePreview?>?>(null) {
+            if (!referencePath.isNullOrBlank()) {
+                value = referencePath to withContext(Dispatchers.IO) { loadReferencePreview(referencePath, referenceAnnotation) }
+            }
         }
     }
-    val ghostBitmap = reference?.takeIf { it.first == referencePath }?.second
+    val ghost = reference?.takeIf { it.first == referencePath }?.second
     // 始终接管系统返回；忙碌时消费事件，不能交给父页面处理。
     BackHandler { if (!captureBusy && !sessionBusy) leaveScreen() }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Surface(Modifier.fillMaxWidth()) {
-            // 相册、构图与返回共用一行；长病例名称省略显示，不向下挤占取景区域。
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = leaveScreen, enabled = !captureBusy && !sessionBusy) { Text("返回") }
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                    Text("拍照采集", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    if (contextLabel.isNotBlank()) Text(contextLabel, style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (!referencePath.isNullOrBlank()) {
-                    TextButton(onClick = { showGhostSettings = true }, enabled = !captureBusy && !sessionBusy) { Text("构图") }
-                }
-                if (onImportPhoto != null) {
-                    TextButton(onClick = onImportPhoto, enabled = !captureBusy && !sessionBusy) { Text("相册") }
-                }
-            }
-        }
+        LiveCaptureHeader(
+            identity = identity,
+            enabled = !captureBusy && !sessionBusy,
+            onBack = leaveScreen,
+            onFraming = { showGhostSettings = true },
+            onGallery = onImportPhoto,
+            onHelp = { showCaptureHelp = true },
+        )
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             CameraXCaptureScreen(
                 openCvReady,
-                { path -> currentCaptured(path, android.os.Build.MODEL) },
+                { path, markerGatePassed ->
+                    val gated = currentGatedCaptured
+                    if (gated == null) currentCaptured(path, android.os.Build.MODEL)
+                    else gated(path, android.os.Build.MODEL, markerGatePassed)
+                },
                 { error -> currentError(error) },
-                leaveScreen,
-                ghostBitmap,
+                ghost,
+                !referencePath.isNullOrBlank() && reference == null,
                 ghostEnabled,
                 ghostAlpha,
-                if (onReferenceCaptured != null) ({ path ->
-                    currentReferenceCaptured?.invoke(path, android.os.Build.MODEL)
+                identity.bodySite.takeIf { showGuide },
+                if (onReferenceCaptured != null) ({ path, reason ->
+                    currentReferenceCaptured?.invoke(path, android.os.Build.MODEL, reason)
                 }) else null,
                 screenActive,
+                sessionBusy,
                 { busy -> captureBusy = busy },
                 { currentCaptureStarted() },
             )
         }
     }
+    if (showCaptureHelp) AlertDialog(
+        onDismissRequest = { showCaptureHelp = false },
+        title = { Text("标定贴与拍摄指导") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("首次使用，请以 100% 实际大小打印标定贴，并用尺核对方形标记边长为 20 mm。")
+                Text("将贴片放在病灶附近的同一平面，让黑、灰、白参考块完整入镜，避开反光。")
+                Text("手机尽量正对皮肤，保持稳定。根据实时质控提示调整距离、光线或角度。")
+                Text("绿色方框标记已解码的 ArUco 方码。白边深色线标记历史病灶轮廓，虚线角标是部位取景参考。")
+                Text("复拍时目视核对历史照片和轮廓，在底部点「我已对齐」。画面稳定后手动拍摄。")
+                Text("复核时会重新检查原图，面积使用原图比例。")
+                if (onReferenceCaptured != null) Text("没有标定贴也可拍参考照，记录外观，不计算面积。")
+            }
+        },
+        confirmButton = { TextButton(onClick = { showCaptureHelp = false }) { Text("返回取景") } },
+    )
     // 参考图设置不再常驻预览上方；弹窗开关不会改变 PreviewView 的尺寸或坐标映射。
     if (showGhostSettings) AlertDialog(
         onDismissRequest = { showGhostSettings = false },
-        title = { Text("复拍构图参考") },
+        title = { Text("构图参考") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("将上次照片半透明叠加，帮助重复构图；不会写入本次原图，也不代表精确配准。")
+                Text(guide)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("上次照片叠加", Modifier.weight(1f))
-                    Switch(checked = ghostEnabled, onCheckedChange = { ghostEnabled = it }, enabled = ghostBitmap != null)
+                    Text("显示部位取景框", Modifier.weight(1f))
+                    Switch(
+                        checked = showGuide,
+                        onCheckedChange = { showGuide = it },
+                        modifier = Modifier.semantics { contentDescription = "显示部位取景框" },
+                    )
                 }
-                Text(when {
-                    reference?.first != referencePath -> "正在加载上次照片…"
-                    ghostBitmap == null -> "上次照片无法读取，请按实时画面构图"
-                    else -> "参考图已加载"
-                })
-                if (ghostEnabled && ghostBitmap != null) {
-                    Text("叠加不透明度 ${(ghostAlpha * 100).toInt()}%")
-                    Slider(value = ghostAlpha, onValueChange = { ghostAlpha = it }, valueRange = 0.1f..0.7f)
+                if (!referencePath.isNullOrBlank()) {
+                    Text(when {
+                        reference?.first != referencePath -> "正在加载上次照片…"
+                        ghost == null -> "上次照片无法读取，请按实时画面构图"
+                        else -> "历史照片与轮廓供目视核对"
+                    })
+                    if (ghost != null) Text(MANUAL_REFERENCE_ALIGNMENT_HINT)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("显示历史叠图", Modifier.weight(1f))
+                        Switch(checked = ghostEnabled, onCheckedChange = { ghostEnabled = it }, enabled = ghost != null,
+                            modifier = Modifier.semantics { contentDescription = "显示历史叠图" })
+                    }
+                    if (ghostEnabled && ghost != null) {
+                        Text("历史照片透明度 ${(ghostAlpha * 100).roundToInt()}%")
+                        Slider(value = ghostAlpha, onValueChange = { ghostAlpha = it }, valueRange = 0f..REFERENCE_PHOTO_MAX_ALPHA,
+                            modifier = Modifier.semantics { contentDescription = "历史照片透明度" })
+                        Text("调到 0% 时只保留历史轮廓。", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         },
@@ -162,14 +202,16 @@ fun CameraCaptureScreen(
 @androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
 private fun CameraXCaptureScreen(
     openCvReady: Boolean,
-    onCaptured: (String) -> Unit,
+    onCaptured: (String, Boolean) -> Unit,
     onCameraError: (String) -> Unit,
-    onBack: () -> Unit,
-    ghostBitmap: Bitmap?,
+    ghost: ReferencePreview?,
+    referenceLoading: Boolean,
     ghostEnabled: Boolean,
     ghostAlpha: Float,
-    onReferenceCaptured: ((String) -> Unit)?,
+    framingGuide: String?,
+    onReferenceCaptured: ((String, ReferenceCaptureReason) -> Unit)?,
     screenActive: AtomicBoolean,
+    sessionBusy: Boolean,
     onCaptureBusyChanged: (Boolean) -> Unit,
     onCaptureStarted: () -> Boolean,
 ) {
@@ -184,12 +226,16 @@ private fun CameraXCaptureScreen(
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var liveReport by remember { mutableStateOf<LiveFrameReport?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
+    var previewStreaming by remember { mutableStateOf(false) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val cameraScreenActive = remember { AtomicBoolean(true) }
     val captureInFlight = remember { AtomicBoolean(false) }
     var captureBusy by remember { mutableStateOf(false) }
     var showReferenceConfirmation by remember { mutableStateOf(false) }
+    var referenceReason by rememberSaveable { mutableStateOf<ReferenceCaptureReason?>(null) }
     var showAdvancedQc by rememberSaveable { mutableStateOf(false) }
     val currentCaptured by rememberUpdatedState(onCaptured)
     val currentReferenceCaptured by rememberUpdatedState(onReferenceCaptured)
@@ -198,6 +244,12 @@ private fun CameraXCaptureScreen(
     val currentCaptureStarted by rememberUpdatedState(onCaptureStarted)
     var liveClock by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) { while (true) { delay(150); liveClock = android.os.SystemClock.elapsedRealtime() } }
+    DisposableEffect(previewView, lifecycleOwner) {
+        val stream = previewView?.previewStreamState
+        val observer = Observer<PreviewView.StreamState> { previewStreaming = it == PreviewView.StreamState.STREAMING }
+        stream?.observe(lifecycleOwner, observer)
+        onDispose { stream?.removeObserver(observer) }
+    }
     // 页面退出时先标记失效，再解除分析和相机绑定；异步 Provider 回调会检查此标记，避免离屏后重新绑定。
     DisposableEffect(lifecycleOwner, cameraScreenActive) {
         onDispose {
@@ -207,32 +259,48 @@ private fun CameraXCaptureScreen(
             analysisExecutor.shutdown()
         }
     }
-    val currentReport = liveReport
-    val fresh = currentReport != null && liveClock - currentReport.capturedAtElapsedMs in 0..MAX_LIVE_REPORT_AGE_MS
-    // 界面快门状态要求报告新鲜、质量门控通过且拍照用例已创建；点击回调会再次校验报告时效。
-    val cameraReady = granted && imageCapture != null && cameraError == null
-    val shutterReady = fresh && currentReport?.canCapture == true && cameraReady && !captureBusy
-    val guidance = when {
-        captureBusy -> "正在保存照片，请稍候…"
-        cameraError != null -> cameraError ?: "相机不可用"
-        currentReport == null -> if (openCvReady) "正在启动相机并检测画面…" else "OpenCV 未就绪，实时质量提示不可用"
-        fresh -> currentReport.guidance
-        else -> "实时检测状态已过期，请等待相机恢复分析。"
+    val now = maxOf(liveClock, android.os.SystemClock.elapsedRealtime())
+    val cameraReady = granted && previewStreaming && imageCapture != null && cameraError == null
+    val freshReport = liveReport?.takeIf { cameraReady && it.isFreshAt(now) }
+    val savingPhoto = captureBusy || sessionBusy
+    val crop = remember(ghost, previewSize) { ghost?.centerCrop(previewSize) }
+    val needsAlignment = ghost != null || referenceLoading
+    var alignment by remember(ghost, ghostEnabled, ghostAlpha, previewSize) { mutableStateOf<ManualLiveAlignment?>(null) }
+    val manuallyAligned = alignment?.corners?.matchesMarker(freshReport?.markerCorners.orEmpty(), previewSize) == true
+    LaunchedEffect(freshReport?.capturedAtElapsedMs, manuallyAligned) {
+        val current = alignment ?: return@LaunchedEffect
+        val frame = freshReport
+        alignment = when {
+            !manuallyAligned || frame == null -> null
+            frame.capturedAtElapsedMs <= current.lastFrameAt -> current
+            else -> current.copy(
+                lastFrameAt = frame.capturedAtElapsedMs,
+                stableFrames = if (frame.passesMarkerQualityChecks) minOf(current.stableFrames + 1, frame.stableFrames) else 0,
+            )
+        }
     }
+    fun gateAfterAlignment(report: LiveFrameReport?, aligned: Boolean): LiveFrameReport? {
+        if (!needsAlignment || !aligned || report == null) return report
+        val stableFrames = minOf(alignment?.stableFrames ?: 0, report.stableFrames)
+        return report.copy(stableFrames = stableFrames,
+            canCapture = report.canCapture && stableFrames >= LiveCaptureThresholds().minimumStableFrames)
+    }
+    val decision = liveCaptureDecision(gateAfterAlignment(freshReport, manuallyAligned), cameraReady, savingPhoto, openCvReady, cameraError,
+        needsAlignment, manuallyAligned, referenceLoading)
     // 两个入口共用原子锁，连点和确认弹窗都不能绕过正在拍摄的状态。
     /** 复核会话与质量门控并取得拍摄锁，将照片保存到应用私有目录。 */
-    fun takePhoto(referenceOnly: Boolean) {
-        if (!cameraScreenActive.get() || !screenActive.get() || !cameraReady || captureInFlight.get()) return
+    fun takePhoto(reason: ReferenceCaptureReason? = null) {
+        val referenceOnly = reason != null
+        if (!cameraScreenActive.get() || !screenActive.get() || !cameraReady || savingPhoto || captureInFlight.get() ||
+            previewView?.previewStreamState?.value != PreviewView.StreamState.STREAMING) return
         val capture = imageCapture ?: return
         if (referenceOnly && currentReferenceCaptured == null) return
-        if (!referenceOnly) {
-            val report = liveReport
-            val reportAge = report?.let { android.os.SystemClock.elapsedRealtime() - it.capturedAtElapsedMs }
-            if (report?.canCapture != true || reportAge == null || reportAge !in 0..MAX_LIVE_REPORT_AGE_MS) {
-                report?.let { liveReport = it.copy(canCapture = false, guidance = "拍摄条件已过期，请等待实时检测恢复") }
-                return
-            }
-        }
+        // 即使无贴画面质控通过，也只能从参考照入口拍摄。
+        val clickReport = liveReport?.takeIf { it.isFreshAt(android.os.SystemClock.elapsedRealtime()) }
+        val clickAligned = alignment?.corners?.matchesMarker(clickReport?.markerCorners.orEmpty(), previewSize) == true
+        val markerGatePassed = !referenceOnly && liveCaptureDecision(gateAfterAlignment(clickReport, clickAligned), cameraReady, savingPhoto, openCvReady,
+            cameraError, needsAlignment, clickAligned, referenceLoading).canShoot
+        if (!referenceOnly && !markerGatePassed) return
         if (!captureInFlight.compareAndSet(false, true)) return
         if (!currentCaptureStarted()) { captureInFlight.set(false); return }
         captureBusy = true
@@ -247,8 +315,8 @@ private fun CameraXCaptureScreen(
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     // 即使旧界面因旋转而销毁，成功结果仍交给存活的 ViewModel 登记草稿。
                     // 成功后保持忙碌，直到父页面接收结果并离开，防止重复提交。
-                    if (referenceOnly) currentReferenceCaptured?.invoke(file.absolutePath)
-                    else currentCaptured(file.absolutePath)
+                    if (reason != null) currentReferenceCaptured?.invoke(file.absolutePath, reason)
+                    else currentCaptured(file.absolutePath, markerGatePassed)
                 }
                 /** 清理失败照片并释放拍摄占用，将错误反馈给会话。 */
                 override fun onError(exception: ImageCaptureException) {
@@ -271,12 +339,12 @@ private fun CameraXCaptureScreen(
         if (!granted) {
             Text("需要相机权限才能拍摄", Modifier.padding(20.dp))
             Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }, Modifier.padding(horizontal = 20.dp)) { Text("允许相机权限") }
-            OutlinedButton(onClick = onBack, enabled = !captureBusy, modifier = Modifier.padding(20.dp)) { Text("返回") }
         } else {
             // 预览占用工具栏和紧凑操作栏之外的全部空间，去掉四周留白和圆角裁剪。
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 AndroidView(factory = { viewContext ->
                     PreviewView(viewContext).apply {
+                        previewView = this
                         implementationMode = ImplementationMode.COMPATIBLE
                         scaleType = ScaleType.FILL_CENTER
                         // AndroidView 不会自动裁剪原生视图。限制 TextureView 的变换画面在预览自身范围内。
@@ -288,8 +356,8 @@ private fun CameraXCaptureScreen(
                             if (!cameraScreenActive.get() || !screenActive.get()) return@addListener
                             runCatching {
                                 val provider = future.get()
-                                post {
-                                    if (!cameraScreenActive.get() || !screenActive.get()) return@post
+                                doOnLayout {
+                                    if (!cameraScreenActive.get() || !screenActive.get()) return@doOnLayout
                                     try {
                                         val viewPort = viewPort ?: error("取景区域尚未布局完成")
                                         val rotation = display?.rotation ?: android.view.Surface.ROTATION_0
@@ -300,27 +368,31 @@ private fun CameraXCaptureScreen(
                                             .setTargetRotation(rotation)
                                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                             .build()
-                                        analysis.setAnalyzer(analysisExecutor, algorithms.live.create { report, sourceTransform ->
+                                        if (openCvReady) analysis.setAnalyzer(analysisExecutor, algorithms.live.create { report, sourceTransform ->
                                             if (!cameraScreenActive.get() || !screenActive.get()) return@create
                                             mainExecutor.execute {
                                                 if (!cameraScreenActive.get() || !screenActive.get()) return@execute
-                                                val targetTransform = outputTransform
-                                                val mapped = if (report.markerCorners.isEmpty() && report.targetCorners.isEmpty()) {
-                                                    // 无标定贴报告不含覆盖多边形；保留曝光、清晰度和稳定性门控结果。
-                                                    report
-                                                } else if (sourceTransform != null && targetTransform != null && report.markerCorners.size == 4 && report.targetCorners.size == 4) {
-                                                    runCatching {
-                                                        val transform = CoordinateTransform(sourceTransform, targetTransform)
-                                                        /** 把分析帧角点映射到预览像素坐标，使叠加框与取景一致。 */
-                                                        fun map(points: List<LivePoint>): List<LivePoint> {
-                                                            val coordinates = points.flatMap { listOf(it.x, it.y) }.toFloatArray()
-                                                            transform.mapPoints(coordinates)
-                                                            return coordinates.toList().chunked(2).map { LivePoint(it[0], it[1]) }
-                                                        }
-                                                        report.copy(markerCorners = map(report.markerCorners), targetCorners = map(report.targetCorners))
-                                                    }.getOrElse { report.copy(markerCorners = emptyList(), targetCorners = emptyList(), canCapture = false, guidance = "预览坐标定位失败，请重新对准标定贴") }
-                                                } else report.copy(markerCorners = emptyList(), targetCorners = emptyList(), canCapture = false, guidance = "正在建立预览坐标，请稍候")
-                                                liveReport = mapped
+                                                liveReport = if (report.markerCorners.isEmpty()) report
+                                                else {
+                                                    val targetTransform = outputTransform
+                                                    val mapped = if (sourceTransform != null && targetTransform != null) {
+                                                        runCatching {
+                                                            val points = report.markerCorners.flatMap { listOf(it.x, it.y) }.toFloatArray()
+                                                            CoordinateTransform(sourceTransform, targetTransform).mapPoints(points)
+                                                            List(points.size / 2) { i -> LivePoint(points[i * 2], points[i * 2 + 1]) }
+                                                        }.getOrNull()
+                                                    } else null
+                                                    val verified = mapped?.takeIf { points ->
+                                                        width == previewSize.width && height == previewSize.height &&
+                                                            points.size == 4 && points.all {
+                                                                it.x.isFinite() && it.y.isFinite() &&
+                                                                    it.x in 0f..width.toFloat() && it.y in 0f..height.toFloat()
+                                                            }
+                                                    }
+                                                    if (verified != null) report.copy(markerCorners = verified)
+                                                    else report.copy(markerCorners = emptyList(), markerPixelsPerMm = null,
+                                                        canCapture = false, guidance = "正在定位方码，请将标定贴完整移入画面")
+                                                }
                                             }
                                         })
                                         // 共用 PreviewView 的 ViewPort，使分析帧和预览视野裁剪一致，后续才能正确映射叠加点。
@@ -328,7 +400,7 @@ private fun CameraXCaptureScreen(
                                             .setViewPort(viewPort)
                                             .addUseCase(preview)
                                             .addUseCase(capture)
-                                            .addUseCase(analysis)
+                                            .apply { if (openCvReady) addUseCase(analysis) }
                                             .build()
                                         provider.unbindAll()
                                         provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, group)
@@ -338,140 +410,145 @@ private fun CameraXCaptureScreen(
                                         cameraError = null
                                     } catch (error: Exception) {
                                         cameraError = "相机初始化失败：${error.message ?: "未知错误"}"
-                                        if (cameraScreenActive.get() && screenActive.get()) currentCameraError(cameraError!!)
                                     }
                                 }
                             }.onFailure { error ->
                                 if (cameraScreenActive.get() && screenActive.get()) {
                                     cameraError = "相机初始化失败：${error.message ?: "未知错误"}"
-                                    currentCameraError(cameraError!!)
                                 }
                             }
                         }, mainExecutor)
                     }
-                }, modifier = Modifier.fillMaxSize().clipToBounds())
-                if (ghostEnabled && ghostBitmap != null) {
-                    // 与 FILL_CENTER 预览共用同一裁剪容器，仅作视觉构图参考。
-                    Image(
-                        bitmap = ghostBitmap.asImageBitmap(),
-                        contentDescription = "上次照片：仅作构图视觉引导",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        alpha = ghostAlpha,
-                    )
-                }
+                }, modifier = Modifier.fillMaxSize().clipToBounds().onSizeChanged { previewSize = it })
+                if (framingGuide != null) LiveFramingOverlay(framingGuide)
+                if (ghostEnabled && ghost != null && crop != null) ReferenceGhost(ghost, crop, ghostAlpha, manuallyAligned)
                 Canvas(Modifier.fillMaxSize()) {
-                    val report = liveReport
-                    val corners = report?.targetCorners.orEmpty()
-                    if (fresh && report != null && corners.size == 4) {
-                        val path = androidx.compose.ui.graphics.Path().apply {
+                    val report = freshReport
+                    if (report?.markerPixelsPerMm != null && report.markerCorners.size == 4) {
+                        val corners = report.markerCorners
+                        val path = Path().apply {
                             moveTo(corners[0].x, corners[0].y)
                             corners.drop(1).forEach { lineTo(it.x, it.y) }
                             close()
                         }
-                        drawPath(path, if (report.canCapture) Color.Green else Color.Yellow, style = Stroke(3.dp.toPx()))
-                        report.markerCorners.forEach { drawCircle(Color.Magenta, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(it.x, it.y)) }
+                        drawPath(path, Color(0xCC102319), style = Stroke(4.dp.toPx()))
+                        drawPath(path, Color(0xFF69EA9E), style = Stroke(2.dp.toPx()))
                     }
                 }
             }
             Surface(shadowElevation = 4.dp) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    // 关键原因仍然可见，完整内容放进弹窗，不随质控展开而挤小画面。
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(guidance, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            color = if (cameraError != null || (!fresh && currentReport != null)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                        TextButton(onClick = { showAdvancedQc = true }, enabled = !captureBusy) { Text("详情") }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { takePhoto(referenceOnly = false) }, enabled = shutterReady,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                            Text(if (captureBusy) "正在保存…" else "拍照")
-                        }
-                        if (onReferenceCaptured != null) {
-                            OutlinedButton(
-                                onClick = { if (cameraReady && !captureInFlight.get()) showReferenceConfirmation = true },
-                                enabled = cameraReady && !captureBusy,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                            ) { Text("仅保存参考") }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    LiveCaptureStatusRow(decision, enabled = !savingPhoto,
+                        onDetails = { showAdvancedQc = true }, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = {
+                            if (decision.canAlign) {
+                                val alignedFrame = liveReport?.takeIf { it.isFreshAt(android.os.SystemClock.elapsedRealtime()) }
+                                val current = liveCaptureDecision(alignedFrame, cameraReady, savingPhoto, openCvReady,
+                                    cameraError, needsAlignment, false, referenceLoading)
+                                if (current.canAlign && alignedFrame != null) alignment = ManualLiveAlignment(
+                                    alignedFrame.markerCorners, alignedFrame.capturedAtElapsedMs,
+                                )
+                            } else takePhoto()
+                        },
+                        enabled = decision.canAlign || decision.canShoot,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text(decision.buttonLabel, maxLines = 1) }
+                    if (onReferenceCaptured != null) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("参考照仅记录外观，不计算面积", Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            TextButton(onClick = { referenceReason = null; showReferenceConfirmation = true },
+                                enabled = cameraReady && !savingPhoto, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("仅拍参考照")
+                            }
                         }
                     }
                 }
             }
         }
     }
-    if (showAdvancedQc) AlertDialog(
-        onDismissRequest = { showAdvancedQc = false },
-        title = { Text("拍摄检查详情") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(guidance)
-                if (currentReport != null && fresh) {
-                    if (currentReport.markerId != null) {
-                        Text("标定贴占比 ${currentReport.targetSizeRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}% · 透视对称度 ${currentReport.perspectiveRatio?.times(100)?.let { "%.1f".format(it) } ?: "—"}%")
-                        Text("参考色块：${if (currentReport.referenceBlocksVisible == true) "可见" else "未通过"} · 灰阶对比 ${currentReport.referenceBlockContrast?.let { "%.1f".format(it) } ?: "—"}")
-                    } else {
-                        Text("未检测到标定贴：距离、角度、面积尺度和颜色校正不可用。", color = MaterialTheme.colorScheme.tertiary)
-                    }
-                    Text("画面曝光 ${(currentReport.meanExposure?.times(100))?.toInt() ?: 0}% · 高光裁切 ${(currentReport.clippedPixelRatio?.times(100))?.toInt() ?: 0}% · 清晰度 ${"%.1f".format(currentReport.sharpness ?: 0.0)}")
-                    Text("拍摄提示为工程参考，需在目标手机上验证。", style = MaterialTheme.typography.bodySmall)
-                } else Text("暂无有效的实时质控数据", style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = { TextButton(onClick = { showAdvancedQc = false }) { Text("返回取景") } },
-    )
+    if (showAdvancedQc) LiveCaptureQualitySheet(decision) {
+        showAdvancedQc = false
+    }
     if (showReferenceConfirmation && onReferenceCaptured != null) {
         AlertDialog(
             onDismissRequest = { showReferenceConfirmation = false },
-            title = { Text("仅保存参考照片") },
-            text = { Text("此操作不要求质量检查通过，照片仅供外观记录与复拍构图参考，不用于定量分析。确认仅保存参考照片？") },
+            title = { Text("仅拍参考照片") },
+        text = {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("参考照仅记录外观，不计算面积。请选择原因。")
+                ReferenceCaptureReason.entries.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(selected = referenceReason == option, role = Role.RadioButton,
+                                onClick = { referenceReason = option }),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RadioButton(selected = referenceReason == option, onClick = null)
+                        Text(option.label)
+                    }
+                }
+            }
+        },
             confirmButton = {
                 TextButton(
-                    enabled = cameraReady && !captureBusy,
+                    enabled = cameraReady && !savingPhoto && referenceReason != null,
                     onClick = {
-                        showReferenceConfirmation = false
-                        takePhoto(referenceOnly = true)
+                        referenceReason?.let { reason ->
+                            showReferenceConfirmation = false
+                            takePhoto(reason)
+                        }
                     },
-                ) { Text("确认仅保存参考照片") }
+                ) { Text("拍摄参考照片") }
             },
             dismissButton = { TextButton(onClick = { showReferenceConfirmation = false }) { Text("继续调整") } },
         )
     }
 }
 
-private const val MAX_LIVE_REPORT_AGE_MS = 900L
+private data class ManualLiveAlignment(val corners: List<LivePoint>, val lastFrameAt: Long, val stableFrames: Int = 0)
 
-/** 参考图限长边解码并修正 EXIF 方向，避免在主线程加载完整原图。 */
-private fun loadReferencePreview(path: String): Bitmap? = try {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null else {
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > 1600 || bounds.outHeight / sampleSize > 1600) sampleSize *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val bitmap = BitmapFactory.decodeFile(path, options)
-        if (bitmap == null) null else {
-            val orientation = runCatching {
-                ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-            val matrix = Matrix().apply {
-                when (orientation) {
-                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)
-                    ExifInterface.ORIENTATION_ROTATE_180 -> setRotate(180f)
-                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> setScale(1f, -1f)
-                    ExifInterface.ORIENTATION_TRANSPOSE -> { setRotate(90f); postScale(-1f, 1f) }
-                    ExifInterface.ORIENTATION_ROTATE_90 -> setRotate(90f)
-                    ExifInterface.ORIENTATION_TRANSVERSE -> { setRotate(-90f); postScale(-1f, 1f) }
-                    ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f)
-                }
-            }
-            if (matrix.isIdentity) bitmap else {
-                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
-                    if (it !== bitmap) bitmap.recycle()
-                }
-            }
+/** 只提供构图参考，不使用框内占比判定距离或标准拍摄资格。 */
+@Composable
+private fun LiveFramingOverlay(bodySite: String) {
+    val aspect = when {
+        listOf("额", "脸", "面部", "颊", "头").any { bodySite.contains(it) } -> 1.4f
+        listOf("臂", "腿", "肘", "膝").any { bodySite.contains(it) } -> 0.72f
+        else -> 1f
+    }
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "部位取景参考" }) {
+        val width = minOf(size.width * 0.78f, size.height * 0.56f * aspect)
+        val height = width / aspect
+        val left = (size.width - width) / 2f
+        val top = (size.height - height) / 2f
+        val arm = minOf(width, height) * 0.15f
+        for (x in listOf(left, left + width)) for (y in listOf(top, top + height)) {
+            val corner = Offset(x, y)
+            val horizontal = Offset(x + if (x == left) arm else -arm, y)
+            val vertical = Offset(x, y + if (y == top) arm else -arm)
+            drawLine(Color.Black.copy(alpha = .65f), corner, horizontal, 4.dp.toPx())
+            drawLine(Color.Black.copy(alpha = .65f), corner, vertical, 4.dp.toPx())
+            drawLine(Color.White.copy(alpha = .9f), corner, horizontal, 2.dp.toPx())
+            drawLine(Color.White.copy(alpha = .9f), corner, vertical, 2.dp.toPx())
         }
     }
-} catch (_: Exception) {
-    null
 }
+
+/** 贴片移位、不可见或预览改变后，本次人工对齐确认失效。 */
+private fun List<LivePoint>.matchesMarker(current: List<LivePoint>, viewport: IntSize): Boolean {
+    if (size != 4 || current.size != 4 || viewport.width <= 0 || viewport.height <= 0) return false
+    val tolerance = minOf(viewport.width, viewport.height) * 0.025f
+    return indices.all { i ->
+        val dx = this[i].x - current[i].x
+        val dy = this[i].y - current[i].y
+        dx * dx + dy * dy <= tolerance * tolerance
+    }
+}
+
+private const val MAX_LIVE_REPORT_AGE_MS = 900L
+
+private fun LiveFrameReport.isFreshAt(elapsedMs: Long): Boolean =
+    elapsedMs - capturedAtElapsedMs in 0..MAX_LIVE_REPORT_AGE_MS

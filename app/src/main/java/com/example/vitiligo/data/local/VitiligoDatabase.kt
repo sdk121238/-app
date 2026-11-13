@@ -7,7 +7,9 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(entities = [PatientEntity::class, LesionEntity::class, CaptureEntity::class, UploadTaskEntity::class, CaptureDraftEntity::class,
-    RemoteResourceEntity::class, SyncOperationEntity::class, SyncValueEntity::class], version = 6, exportSchema = false)
+    RemoteResourceEntity::class, SyncOperationEntity::class, SyncValueEntity::class,
+    ClinicPlan::class, ClinicConsent::class, ClinicConclusion::class, ClinicAudit::class,
+    PatientArchive::class, LesionOrdinal::class, PatientChartNumber::class], version = 9, exportSchema = false)
 abstract class VitiligoDatabase : RoomDatabase() {
     /** 患者表访问对象。 */
     abstract fun patients(): PatientDao
@@ -21,8 +23,46 @@ abstract class VitiligoDatabase : RoomDatabase() {
     abstract fun drafts(): DraftDao
     /** 提供远端基线、持久化请求及同步状态的访问入口。 */
     abstract fun sync(): SyncDao
+    /** 提供本机门诊记录与审计的访问入口。 */
+    abstract fun clinic(): ClinicDao
 
     companion object {
+        val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS patient_chart_numbers (patientId TEXT NOT NULL PRIMARY KEY, hospitalChartNumber TEXT NOT NULL)")
+            }
+        }
+
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE lesions ADD COLUMN ordinal INTEGER")
+                db.execSQL("CREATE TABLE IF NOT EXISTS patient_archives (patientId TEXT NOT NULL PRIMARY KEY)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS lesion_ordinals (lesionId TEXT NOT NULL PRIMARY KEY, patientId TEXT NOT NULL, ordinal INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_lesion_ordinals_patientId_ordinal ON lesion_ordinals (patientId, ordinal)")
+                db.execSQL("""
+                    INSERT INTO lesion_ordinals (lesionId, patientId, ordinal)
+                    SELECT l.id, l.patientId, 1 + (
+                        SELECT COUNT(*) FROM lesions earlier WHERE earlier.patientId = l.patientId
+                        AND (earlier.createdAt < l.createdAt OR (earlier.createdAt = l.createdAt AND earlier.id < l.id))
+                    ) FROM lesions l
+                """.trimIndent())
+                db.execSQL("UPDATE lesions SET ordinal = (SELECT n.ordinal FROM lesion_ordinals n WHERE n.lesionId = lesions.id)")
+            }
+        }
+
+        /** 新增本机门诊表，不修改已有病例、采集或同步记录。 */
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            /** 创建预约、知情同意、采集结论及独立审计表。 */
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS clinic_plans (patientId TEXT NOT NULL, dueAt INTEGER NOT NULL, completedAt INTEGER, PRIMARY KEY(patientId))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS clinic_consents (id TEXT NOT NULL, patientId TEXT NOT NULL, documentVersion TEXT NOT NULL, signer TEXT NOT NULL, recordedAt INTEGER NOT NULL, revoked INTEGER NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_clinic_consents_patientId ON clinic_consents (patientId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS clinic_conclusions (captureId TEXT NOT NULL, patientId TEXT NOT NULL, assessment TEXT NOT NULL, note TEXT NOT NULL, recordedAt INTEGER NOT NULL, PRIMARY KEY(captureId))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS clinic_audit (id TEXT NOT NULL, actorId TEXT NOT NULL, action TEXT NOT NULL, targetId TEXT NOT NULL, recordedAt INTEGER NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_clinic_audit_targetId_action_recordedAt ON clinic_audit (targetId, action, recordedAt)")
+            }
+        }
+
         /** 适配 API 1.1：保存出生信息，不保存计算所得年龄或医生展示摘要。 */
         val MIGRATION_5_6: Migration = object : Migration(5, 6) {
             /** 添加患者联系与医生字段，并从有效完整生日回填出生年月。 */

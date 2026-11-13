@@ -20,8 +20,8 @@ private val FollowUpColors = lightColorScheme(
     tertiary = Color(0xFF3D776B), tertiaryContainer = Color(0xFFE3F2ED),
     background = Color(0xFFFAF9FC), onBackground = Color(0xFF28233A),
     surface = Color.White, onSurface = Color(0xFF28233A),
-    surfaceVariant = Color(0xFFF1EDF5), onSurfaceVariant = Color(0xFF71697D),
-    outline = Color(0xFF93899F), outlineVariant = Color(0xFFE7E1EE),
+    surfaceVariant = Color(0xFFF1EDF5), onSurfaceVariant = Color(0xFF5F566D),
+    outline = Color(0xFFCFC7D9), outlineVariant = Color(0xFFCFC7D9),
     error = Color(0xFFAF3E53), errorContainer = Color(0xFFFCE9ED),
 )
 

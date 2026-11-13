@@ -1,12 +1,17 @@
 package com.example.vitiligo.presentation
 
+import com.example.vitiligo.data.local.ClinicPlan
+import com.example.vitiligo.data.local.WorkbenchLesionCapture
 import com.example.vitiligo.data.remote.ApiExecutor
 import com.example.vitiligo.data.remote.ApiResponse
 import com.example.vitiligo.data.remote.BackendException
 import com.example.vitiligo.data.sync.P0Service
+import com.example.vitiligo.domain.model.CLINIC_STICKER_ID
+import com.example.vitiligo.domain.model.Patient
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 import java.io.File
+import java.time.LocalDate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
@@ -15,6 +20,86 @@ import org.junit.Test
 /** 检查实际发出的筛选、游标与旧响应隔离；不访问 Room 或真实服务器。 */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DoctorPatientBrowserStateTest {
+    @Test fun todayCompletionDenominatorUsesDueDateAndCountsOverdueCompletionsSeparately() {
+        val today = LocalDate.of(2026, 11, 12)
+        val now = today.atStartOfDay(doctorWorkbenchZone).toInstant().toEpochMilli()
+        val yesterday = now - 86_400_000L
+        val tomorrow = now + 86_400_000L
+        val plans = listOf(
+            ClinicPlan("waiting", now), ClinicPlan("done", now, now), ClinicPlan("early", now, yesterday),
+            ClinicPlan("overdue", yesterday), ClinicPlan("caught-up", yesterday, now),
+            ClinicPlan("future", tomorrow), ClinicPlan("early-tomorrow", tomorrow, now),
+            ClinicPlan("archived", now),
+        )
+        val patients = plans.dropLast(1).map { Patient(it.patientId, it.patientId, createdAt = now) }
+
+        assertEquals(DoctorTodayStats(3, 2, 1, 1, 3, 1), doctorTodayStats(patients, plans, today))
+        val sections = doctorFollowUpSections(patients, plans, today)
+        assertEquals(listOf("overdue"), sections.getValue(DoctorFollowUpSection.OVERDUE).map { it.patient.id })
+        assertEquals(setOf("caught-up", "done", "early-tomorrow"),
+            sections.getValue(DoctorFollowUpSection.COMPLETED).map { it.patient.id }.toSet())
+    }
+
+    @Test fun ranksBothAttentionDirectionsUsingConsecutiveValidMeasurementsOfEachLesion() {
+        fun measurement(patient: String, lesion: String, at: Long, area: Double, reference: Boolean = false) =
+            WorkbenchLesionCapture(patient, lesion, "手臂", "$lesion-$at", at, "CAMERA", reference,
+                """{"clinicCaptureKind":"STANDARD"}""", CLINIC_STICKER_ID, 1.0, true, area)
+        val rows = listOf(
+            measurement("quiet", "a", 4, 129.9), measurement("quiet", "a", 1, 100.0),
+            measurement("rise", "b", 4, 130.0), measurement("rise", "b", 4, 500.0).copy(captureId = "b-4-earlier-id"),
+            measurement("rise", "b", 3, 500.0, reference = true),
+            measurement("rise", "b", 2, 100.0), measurement("rise", "b", 1, 40.0),
+            measurement("fall", "c", 4, 70.0), measurement("fall", "c", 1, 100.0),
+            measurement("rise", "d", 4, 900.0),
+        )
+        val lesions = doctorWorkbenchLesions(rows)
+        val evidence = lesions.mapValues { it.value.largestDoctorAreaChange() }
+        assertEquals(30.0, requireNotNull(evidence["rise"]?.change).percent, 0.0001)
+        assertEquals(-30.0, requireNotNull(evidence["fall"]?.change).percent, 0.0001)
+        assertNull(lesions.getValue("rise").single { it.id == "d" }.change)
+        val cases = listOf("quiet", "rise", "fall").map { DoctorFollowUpCase(Patient(it, it, createdAt = 0), null) }
+        assertEquals(listOf("rise", "fall", "quiet"), cases.prioritizeDoctorAttention(evidence).map { it.patient.id })
+    }
+
+    @Test fun patientAgesUseFullDatesOrClearlyLabelMonthEstimates() {
+        val today = LocalDate.of(2026, 11, 12)
+        assertEquals("11 个月", patientAgeLabel("2025-11-13", "2025-11", today))
+        assertEquals("1 岁", patientAgeLabel("2025-11-12", "2025-11", today))
+        assertEquals("0 个月", patientAgeLabel("2026-11-12", null, today))
+        assertEquals("约 8 个月", patientAgeLabel(null, "2026-03", today))
+        assertEquals("约 1 岁", patientAgeLabel(null, "2025-11", today))
+        assertNull(patientAgeLabel("2026-11-13", "2026-11", today))
+        assertNull(patientAgeLabel("2026-02-30", "2026-02", today))
+        assertNull(patientAgeLabel(null, "2026-12", today))
+    }
+
+    @Test fun onlineCaptureRequiresUploadPermissionsAndOwnCase() {
+        val permissions = setOf("capture:create", "file:create")
+        assertTrue(canQuickCaptureOnlineCase(permissions, "me", "me", "all"))
+        assertTrue(canQuickCaptureOnlineCase(permissions, "me", null, "mine"))
+        assertFalse(canQuickCaptureOnlineCase(permissions, "me", null, "all"))
+        assertFalse(canQuickCaptureOnlineCase(permissions, "me", "other", "mine"))
+        assertFalse(canQuickCaptureOnlineCase(setOf("capture:create"), "me", "me", "mine"))
+    }
+
+    @Test fun onlineLesionCountUsesCompleteDeduplicatedDetailWithoutExtraRequests() = runTest {
+        val api = Api().apply { reply = { path -> when {
+            path.startsWith("/patients?") -> """{"items":[{"id":"p","name":"患者","attendingDoctor":{"displayName":"李医生"}}]}"""
+            "pageToken" in path -> """{"items":[{"id":"l1"},{"id":"l2"}]}"""
+            else -> """{"items":[{"id":"l1"}],"nextPageToken":"next"}"""
+        } } }
+        val browser = DoctorBrowserController(P0Service(api), backgroundScope, StandardTestDispatcher(testScheduler)) { true }
+        browser.search("", "all"); runCurrent()
+        assertEquals(1, api.paths.size)
+        assertEquals("主治医生 李医生", browser.state.value.rows.single().detail)
+        browser.open(browser.state.value.rows.single()); runCurrent()
+        assertNull(browser.state.value.completeLesionCount)
+        browser.more(); runCurrent()
+        assertEquals(2, browser.state.value.completeLesionCount)
+        assertEquals(3, api.paths.size)
+        browser.close()
+    }
+
     private class Api : ApiExecutor {
         val paths = mutableListOf<String>()
         var reply: suspend (String) -> String = { """{"items":[],"nextPageToken":null}""" }

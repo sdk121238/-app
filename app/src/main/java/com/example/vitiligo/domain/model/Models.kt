@@ -23,7 +23,12 @@ data class Patient(
     // 仅读取时展示医生摘要；离线记录可保留医生 ID 而没有显示名。
     val attendingDoctorName: String? = null,
     val attendingDoctorUnavailable: Boolean? = null,
-)
+    /** Optional hospital chart number entered in this local workspace. */
+    val hospitalChartNumber: String? = null,
+) {
+    val systemNumber: String get() = patientSystemNumber(id)
+    val clinicRecordNumber: String get() = systemNumber
+}
 
 /** 附属于患者的病灶位置与备注；patientId 用于关联患者而不在对象内重复嵌套患者信息。 */
 data class Lesion(
@@ -33,6 +38,7 @@ data class Lesion(
     val note: String = "",
     val createdAt: Long,
     val updatedAt: Long = createdAt,
+    val ordinal: Int? = null,
 )
 
 /** 单次拍摄的标定快照，保留尺度与颜色参考，确保历史结果可解释。 */

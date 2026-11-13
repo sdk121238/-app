@@ -1,19 +1,25 @@
 package com.example.vitiligo.presentation.auth
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.vitiligo.BuildConfig
 import com.example.vitiligo.VitiligoApplication
+import com.example.vitiligo.data.remote.BackendSettings
 import com.example.vitiligo.domain.auth.*
 import com.example.vitiligo.presentation.components.InfoCard
 import com.example.vitiligo.presentation.components.PageHeading
@@ -27,8 +33,10 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
     var busy by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var cooldownSeconds by mutableIntStateOf(0); private set
-    /** 冷却结束后提交账号凭据与角色，通过统一流程更新认证状态。 */
-    fun login(account: String, password: String, role: AccountRole) { if(cooldownSeconds == 0) operate { repository.login(LoginRequest(account, password, role)) } }
+    /** 登录页只提交凭据，身份由服务器确认。 */
+    fun login(account: String, password: String) {
+        if (cooldownSeconds == 0) operate { repository.login(LoginRequest(account, password)) }
+    }
     /** 切换到原有离线工作区，并复用认证操作的忙碌与错误处理。 */
     fun offline() = operate { repository.continueOffline() }
     /** 执行退出登录，并让界面观察认证状态变化。 */
@@ -77,26 +85,60 @@ fun LoginScreen() {
     val vm = authViewModel()
     var account by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") } // 不进入 savedInstanceState 或偏好文件。
-    var address by rememberSaveable { mutableStateOf(app.backendSettings.baseUrl) }
-    var addressError by remember { mutableStateOf<String?>(null) }
+    var setupOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Spacer(Modifier.height(12.dp))
-        PageHeading("欢迎使用", "白癜风数字化随访")
-        InfoCard("账号登录", "使用后端开通的患者或医生账号。身份由服务器确认；云端账号与原有离线病例分开保存。")
-        OutlinedTextField(address, { address = it; addressError = null }, label = { Text("服务器 API 地址") },
-            supportingText = { Text("USB 联调示例：http://127.0.0.1:8080/api/v1") }, singleLine = true, enabled = !vm.busy, modifier = Modifier.fillMaxWidth())
+        Box(if (BuildConfig.DEBUG) Modifier.pointerInput(vm.busy) {
+            detectTapGestures(onLongPress = { if (!vm.busy) setupOpen = true })
+        } else Modifier) {
+            PageHeading("欢迎使用", "白癜风数字化随访")
+        }
+        InfoCard("账号登录", "请使用已开通的账号登录。患者或医生身份由服务器确认。")
         OutlinedTextField(account, { account = it.take(128) }, label = { Text("账号") }, singleLine = true, enabled = !vm.busy, modifier = Modifier.fillMaxWidth())
         PasswordInput(password, { password = it }, label = "密码",
             enabled = !vm.busy, modifier = Modifier.fillMaxWidth())
         vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        addressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Button(onClick = {
-            try { app.backendSettings.baseUrl = address; vm.login(account, password, AccountRole.PATIENT); password = "" }
-            catch (error: Exception) { addressError = error.message ?: "服务器地址无效" }
-        }, enabled = !vm.busy && vm.cooldownSeconds == 0 && account.isNotBlank() && password.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if(vm.busy) "正在登录…" else if(vm.cooldownSeconds > 0) "${vm.cooldownSeconds}秒后重试" else "登录服务器") }
-        OutlinedButton(onClick = { password = ""; vm.offline() }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("使用原有离线工作区") }
-        Text("离线工作区无需账号，不会自动上传旧病例。登录后可在“数据管理”主动同步当前账号的病例。", style = MaterialTheme.typography.bodySmall)
+            vm.login(account, password)
+            password = ""
+        }, enabled = !vm.busy && vm.cooldownSeconds == 0 && account.isNotBlank() && password.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if(vm.busy) "正在登录…" else if(vm.cooldownSeconds > 0) "${vm.cooldownSeconds} 秒后重试" else "登录") }
+        OutlinedButton(onClick = { password = ""; vm.offline() }, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) { Text("进入离线工作区") }
+        Text("离线使用无需登录。记录仅保存在此设备上，与线上账号的数据分开保存。", style = MaterialTheme.typography.bodySmall)
     }
+    if (BuildConfig.DEBUG && setupOpen) {
+        IntegrationSetupDialog(app.backendSettings, onDismiss = { setupOpen = false }, onSaved = {
+            password = ""
+            setupOpen = false
+        })
+    }
+}
+
+/** 联调地址仅在调试版登录页的长按入口内可见。 */
+@Composable
+private fun IntegrationSetupDialog(settings: BackendSettings, onDismiss: () -> Unit, onSaved: () -> Unit) {
+    var address by remember { mutableStateOf(settings.baseUrl) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("联调设置") },
+        text = {
+            OutlinedTextField(address, { address = it; error = null }, label = { Text("服务器 API 地址") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(), isError = error != null,
+                supportingText = { error?.let { Text(it) } },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                try {
+                    settings.baseUrl = address
+                    onSaved()
+                } catch (failure: Exception) {
+                    error = failure.message ?: "无法保存联调设置"
+                }
+            }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }

@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "白癜风随访 V1 后端接口建议合同",
-    "version": "1.0.0",
-    "description": "2026-11-03；对应App V1.6.0。设计合同，当前没有已部署后端。P0闭环/P1协作/P2算法。与README.md业务不变量共同使用。"
+    "version": "1.0.1",
+    "description": "全量设计基线，2026-11-12 补充 App V1.13 的采集元数据。实际 P0 联调与后续改动参见 v1.13-interface-contract.md。"
   },
   "servers": [
     {
@@ -6717,9 +6717,33 @@
             "type": "number",
             "format": "double",
             "nullable": true
+          },
+          "markerGatePassed": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
+      },
+      "OriginalAutoCandidate": {
+        "type": "object",
+        "properties": {
+          "segmentationVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            },
+            "minItems": 3,
+            "maxItems": 2000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "points"
+        ]
       },
       "CaptureMetadata": {
         "type": "object",
@@ -6800,10 +6824,23 @@
                 "type": "number",
                 "format": "double",
                 "nullable": true
+              },
+              "markerGatePassed": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false,
             "nullable": true
+          },
+          "clinicCaptureKind": {
+            "type": "string",
+            "enum": [
+              "STANDARD",
+              "NON_STANDARD"
+            ]
+          },
+          "originalAutoCandidate": {
+            "$ref": "#/components/schemas/OriginalAutoCandidate"
           }
         },
         "additionalProperties": false
@@ -7646,10 +7683,38 @@
                     "type": "number",
                     "format": "double",
                     "nullable": true
+                  },
+                  "markerGatePassed": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false,
                 "nullable": true
+              },
+              "clinicCaptureKind": {
+                "type": "string",
+                "enum": [
+                  "STANDARD",
+                  "NON_STANDARD"
+                ]
+              },
+              "originalAutoCandidate": {
+                "type": "object",
+                "properties": {
+                  "segmentationVersion": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "points": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Point"
+                    },
+                    "minItems": 3,
+                    "maxItems": 2000
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false

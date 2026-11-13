@@ -9,7 +9,9 @@ import com.google.gson.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -23,43 +25,89 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
     private val mutex = Mutex()
     private val mutable = MutableStateFlow(SyncProgress())
     val progress = mutable.asStateFlow()
+    private val activeCapture = MutableStateFlow<String?>(null)
+    internal val uploadingCaptureId = activeCapture.asStateFlow()
     private val service = P0Service(api)
     private val dao get() = db.sync()
     private val backups = ConflictBackups(db)
     private val pendingIssues = mutableListOf<String>()
+    private var backgroundRun = false
+    private var retryInBackground = false
+    private var workspaceFailure: UploadFailure? = null
+    private var captureFailure: Exception? = null
     /** 列出本工作区保留的可恢复冲突备份。 */
     suspend fun conflicts(): List<ConflictSummary> = backups.list()
+    internal val conflictBackups = db.sync().observeConflictBackups().distinctUntilChanged().map { backups.list() }
     /** 串行核对会话并将备份恢复为独立病例。 */
     suspend fun restoreConflict(key: String): String = mutex.withLock { checkSession(); backups.restore(key) }
 
     /** 串行执行上传与拉取，发布进度并在游标失效时重新获取快照。 */
-    suspend fun synchronize() = mutex.withLock {
+    suspend fun synchronize() { runSync() }
+
+    internal suspend fun retryUpload(captureId: String) { runSync(retryCaptureId = captureId) }
+
+    /** The OS retries transient failures using the same persisted requests and upload sessions. */
+    internal suspend fun synchronizeInBackground(): Boolean = runSync(automatic = true)
+
+    private suspend fun runSync(automatic: Boolean = false, retryCaptureId: String? = null): Boolean = mutex.withLock {
         mutable.value = SyncProgress(true, "正在连接服务器…")
         pendingIssues.clear()
+        backgroundRun = automatic
+        retryInBackground = false
+        workspaceFailure = null
+        captureFailure = null
         try {
             checkSession()
             val capabilities = service.capabilities()
-            require(capabilities["acceptedMimeTypes"].asJsonArray.any { it.asString == "image/png" }) { "服务器尚未开放图片上传" }
-            push()
-            mutable.value = SyncProgress(true, "正在拉取病例与历史图片…")
-            try { pull() } catch (error: BackendException) {
-                if (error.status != 410 || error.code != "SYNC_RESET_REQUIRED") throw error
-                dao.deleteValue("cursor"); dao.clearValues("snapshot:"); pull()
+            if (capabilities["acceptedMimeTypes"].asJsonArray.none { it.asString == "image/png" })
+                throw UploadProblem(UploadFailure.UNAVAILABLE, "服务器尚未开放图片上传")
+            push(retryCaptureId)
+            if (retryCaptureId == null) {
+                mutable.value = SyncProgress(true, "正在拉取病例与历史图片…")
+                try { pull() } catch (error: BackendException) {
+                    if (error.status != 410 || error.code != "SYNC_RESET_REQUIRED") throw error
+                    dao.deleteValue("cursor"); dao.clearValues("snapshot:"); pull()
+                }
             }
-            mutable.value = if(pendingIssues.isEmpty()) SyncProgress(message = "同步完成，病例、照片和分析结果已与服务器对齐")
+            val success = if (retryCaptureId == null) "同步完成，病例、照片和分析结果已与服务器对齐" else "已完成本次上传"
+            mutable.value = if(pendingIssues.isEmpty()) SyncProgress(message = success)
                 else SyncProgress(message = "其余数据已同步；${pendingIssues.size}项需处理：${pendingIssues.first()}", failed = true)
         } catch (error: CancellationException) {
             mutable.value = SyncProgress(message = "同步已中断，已保存的任务下次继续"); throw error
         } catch (error: Exception) {
+            val reason = UploadFailure.from(error)
+            if (error !== captureFailure) workspaceFailure = reason
+            retryInBackground = retryInBackground || reason.automaticRetry
             val diagnostic = if (error is BackendException) "（${error.status}/${error.code}${error.requestId?.let { "，请求ID：$it" }.orEmpty()}）" else ""
             mutable.value = SyncProgress(message = (error.message ?: "同步失败，请重试") + diagnostic, failed = true)
+        } finally {
+            backgroundRun = false
+            captureFailure = null
         }
+        try { checkSession() } catch (_: IllegalStateException) { return@withLock false }
+        val reason = workspaceFailure
+        if (reason != null) dao.saveValue(SyncValueEntity("sync-attention", reason.name))
+        else if (retryCaptureId == null) db.withTransaction {
+            dao.deleteValue("sync-attention")
+            if (!mutable.value.failed) {
+                val summary = dao.syncSummary()
+                if (summary.pending == 0 && summary.attention == 0) {
+                    dao.saveValue(SyncValueEntity("sync-last-success", System.currentTimeMillis().toString()))
+                }
+            }
+        }
+        retryInBackground
     }
 
     /** 修改请求在发出之前持久化；未知结果只重放相同正文，确定的4xx由用户下次手动重试换键。 */
     private suspend fun write(key: String, method: String, path: String, body: JsonObject? = null, etag: String? = null): ApiResponse {
         checkSession()
         val old = dao.operation(key)
+        // A definite rejection may be retried by the user, or after the data is edited.
+        if (backgroundRun && old?.errorCode != null && old.errorCode !in listOf("UPLOAD_EXPIRED", "FILE_NOT_READY") &&
+            old.method == method && old.path == path && old.etag == etag && SyncRules.sameBody(old.body, body?.toString())) {
+            throw UploadProblem(UploadFailure.INVALID_RECORD, "服务器未接受此记录，请检查资料后重试")
+        }
         val changed = old != null && old.errorCode == null &&
             (old.method != method || old.path != path || !SyncRules.sameBody(old.body, body?.toString()) || old.etag != etag)
         val op = old?.takeIf { it.errorCode == null } ?: SyncOperationEntity(key, method, path, body?.toString(),
@@ -73,7 +121,7 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
                 if (kind in listOf("PATIENT", "LESION", "CAPTURE") && response.body?.isJsonObject == true) db.withTransaction {
                     saveRemote(kind, response.body.asJsonObject); dao.deleteOperation(key)
                 }
-                throw IllegalStateException("上次请求已确认，更新后的本地编辑将在下次同步提交")
+                throw UploadProblem(UploadFailure.TEMPORARY, "上次请求已确认，更新后的本地编辑将在下次同步提交")
             }
             return response
         } catch (error: BackendException) {
@@ -101,7 +149,7 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
     /** 单条业务拒绝不阻塞其余病例拉取；真正冲突先备份本地，再接收当前服务器版本。 */
     private suspend fun handleWriteFailure(kind: String, id: String, error: Exception) {
         checkSession()
-        if (error is BackendException && (error.status == 0 || error.status == 401 || error.status >= 500)) throw error
+        if (error is BackendException && (error.status in listOf(0, 401, 408, 429) || error.status >= 500)) throw error
         val baseline = dao.resource("$kind:$id")
         if (baseline != null && error is BackendException && error.status in listOf(404, 412)) {
             val path = when(kind) { "PATIENT" -> "/patients/$id"; "LESION" -> "/lesions/$id"; else -> "/captures/$id" }
@@ -114,17 +162,25 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
                     when(kind) {
                         "PATIENT" -> db.patients().upsert(P0Mapping.patient(latest).toEntity())
                         "LESION" -> db.lesions().upsert(P0Mapping.lesion(latest).toEntity())
-                        "CAPTURE" -> db.captures().get(id)?.let { db.captures().upsert(P0Mapping.capture(latest, it.imagePath).toEntity()) }
+                        "CAPTURE" -> db.captures().get(id)?.let {
+                            db.captures().upsert(P0Mapping.capture(latest, it.imagePath).toEntity())
+                            db.uploads().markUploaded("upload-$id")
+                        }
                     }
                 }
                 dao.deleteOperation("$kind:$id")
             }
             pendingIssues.add("版本冲突已保留本地备份，请在下方恢复为独立病例")
-        } else pendingIssues.add((error.message ?: "部分记录未上传") + if(error is BackendException) "（${error.code}${error.requestId?.let { "，请求ID：$it" }.orEmpty()}）" else "")
+        } else {
+            val reason = UploadFailure.from(error)
+            retryInBackground = retryInBackground || reason.automaticRetry
+            if (kind != "CAPTURE" || error !== captureFailure) workspaceFailure = reason
+            pendingIssues.add((error.message ?: "部分记录未上传") + if(error is BackendException) "（${error.code}${error.requestId?.let { "，请求ID：$it" }.orEmpty()}）" else "")
+        }
     }
 
     /** 按患者、病灶和采集的依赖顺序提交本地修改并确认上传队列。 */
-    private suspend fun push() {
+    private suspend fun push(retryCaptureId: String?) {
         for (patient in db.patients().all()) {
           try {
             checkSession()
@@ -169,11 +225,21 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
         }
         for (entity in db.captures().all()) {
             checkSession()
+            if (retryCaptureId != null && entity.id != retryCaptureId) continue
             val record = entity.toDomain()
             val key = "CAPTURE:${record.id}"
             val remote = dao.resource(key)?.json?.let { JsonParser.parseString(it).asJsonObject }
+            val task = dao.uploadTask(record.id)
+            val parentUploaded = dao.resource("LESION:${record.lesionId}") != null
+            if (backgroundRun && task?.status == "FAILED") {
+                val previousFailure = UploadFailure.fromStored(task.lastError)
+                if (!previousFailure.automaticRetry && !(previousFailure == UploadFailure.PARENT && parentUploaded)) continue
+            }
+            val pending = remote == null || record.syncStatus != SyncStatus.SYNCED || task?.status in listOf("PENDING", "UPLOADING", "FAILED")
+            if (backgroundRun && !pending && File(record.imagePath).isFile) continue
             try {
-                if (dao.resource("LESION:${record.lesionId}") == null) { pendingIssues.add("父病灶尚未上传，采集保留在本机"); continue }
+                if (!parentUploaded)
+                    throw UploadProblem(UploadFailure.PARENT, "父病灶尚未上传，采集保留在本机")
                 if (remote != null && record.syncStatus == SyncStatus.SYNCED && !File(record.imagePath).isFile) {
                     val event = JsonObject().apply {
                         addProperty("entityType", "CAPTURE"); addProperty("entityId", record.id)
@@ -186,6 +252,7 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
                     }
                     continue
                 }
+                if (pending) activeCapture.value = record.id
                 val fileId = uploadImage(record, remote)
                 val desired = P0Mapping.captureCreate(record, fileId)
                 val previous = remote?.let { P0Mapping.captureCreate(P0Mapping.capture(it, record.imagePath), it["imageFileId"].asString) }
@@ -202,18 +269,32 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
                     val json = requireNotNull(response.body).asJsonObject
                     db.withTransaction {
                         saveRemote("CAPTURE", json)
-                        if (db.captures().get(record.id) == entity) db.captures().upsert(P0Mapping.capture(json, record.imagePath).toEntity())
+                        if (db.captures().get(record.id) == entity) {
+                            db.captures().upsert(P0Mapping.capture(json, record.imagePath).toEntity())
+                            db.uploads().markUploaded("upload-${record.id}")
+                        }
                         dao.deleteOperation(key)
-                        db.uploads().markUploaded("upload-${record.id}")
                     }
                 } else db.withTransaction {
-                    db.captures().upsert(entity.copy(syncStatus = SyncStatus.SYNCED.name))
-                    db.uploads().markUploaded("upload-${record.id}")
+                    if (db.captures().get(record.id) == entity) {
+                        db.captures().upsert(entity.copy(syncStatus = SyncStatus.SYNCED.name))
+                        db.uploads().markUploaded("upload-${record.id}")
+                    }
                 }
             } catch (error: CancellationException) { throw error
             } catch (error: Exception) {
-                db.uploads().markFailed("upload-${record.id}", error.message ?: "同步失败")
+                checkSession()
+                val reason = UploadFailure.from(error)
+                retryInBackground = retryInBackground || reason.automaticRetry
+                if (pending) db.withTransaction {
+                    captureFailure = error
+                    val id = "upload-${record.id}"
+                    dao.ensureUploadTask(UploadTaskEntity(id, record.id, "PENDING", 0, null))
+                    db.uploads().markFailed(id, reason.name)
+                }
                 handleWriteFailure("CAPTURE", record.id, error)
+            } finally {
+                activeCapture.value = null
             }
         }
     }
@@ -222,7 +303,7 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
     private suspend fun uploadImage(record: CaptureRecord, remote: JsonObject?): String = withContext(Dispatchers.IO) {
         val image = File(record.imagePath)
         if (!image.isFile && remote != null && record.syncStatus == SyncStatus.SYNCED) return@withContext remote["imageFileId"].asString
-        require(image.isFile) { "本机原图缺失，无法上传" }
+        if (!image.isFile) throw UploadProblem(UploadFailure.MISSING_IMAGE, "本机原图缺失，无法上传")
         val hash = SyncRules.sha256(image)
         val hashKey = "image-hash:${record.id}"
         val fileKey = "image-file:${record.id}"
@@ -232,9 +313,11 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
             return@withContext remote["imageFileId"].asString
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(image.path, bounds)
-        require(bounds.outWidth in 1..20000 && bounds.outHeight in 1..20000 && bounds.outWidth.toLong() * bounds.outHeight <= 40_000_000L) { "图片尺寸超出服务器范围" }
+        if (bounds.outWidth !in 1..20000 || bounds.outHeight !in 1..20000 || bounds.outWidth.toLong() * bounds.outHeight > 40_000_000L)
+            throw UploadProblem(UploadFailure.INVALID_IMAGE, "图片尺寸超出服务器范围")
         val mime = bounds.outMimeType
-        require(mime in listOf("image/jpeg", "image/png") && image.length() in 1..104857600) { "服务器仅支持100MiB以内JPEG/PNG图片" }
+        if (mime !in listOf("image/jpeg", "image/png") || image.length() !in 1..104857600)
+            throw UploadProblem(UploadFailure.INVALID_IMAGE, "服务器仅支持100MiB以内JPEG/PNG图片")
         val patientId = requireNotNull(db.lesions().get(record.lesionId)).patientId
         val sessionKey = "upload:${record.id}:$hash"
         var upload = dao.value(sessionKey)?.value?.let { JsonParser.parseString(it).asJsonObject }
@@ -254,7 +337,11 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
         val active = requireNotNull(upload)
         val id = active["id"].asString
         if (active["state"].asString != "READY") {
-            if (active["state"].asString == "ABORTED") { dao.deleteValue(sessionKey); error("上传会话已中止，请重新同步") }
+            if (active["state"].asString == "ABORTED") {
+                dao.deleteValue(sessionKey)
+                dao.deleteOperation("complete:$sessionKey")
+                throw UploadProblem(UploadFailure.TEMPORARY, "上传会话已中止，请重新同步")
+            }
             mutable.value = SyncProgress(true, "正在上传原始图片…")
             val signature = service.renewUpload(id, UUID.randomUUID().toString())
             checkSession()
@@ -263,7 +350,8 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
         }
         val completed = if (active["state"].asString == "READY") service.get("/files/${active["fileId"].asString}")
         else requireNotNull(write("complete:$sessionKey", "POST", "/file-uploads/$id/complete", JsonObject()).body).asJsonObject
-        require(completed["state"].asString == "READY") { "服务器尚未确认图片，请重试" }
+        if (completed["state"].asString != "READY")
+            throw UploadProblem(UploadFailure.TEMPORARY, "服务器尚未确认图片，请重试")
         val fileId = completed["id"].asString
         db.withTransaction {
             dao.saveValue(SyncValueEntity(hashKey, hash)); dao.saveValue(SyncValueEntity(fileKey, fileId))
@@ -435,6 +523,7 @@ class WorkspaceSync(private val db: VitiligoDatabase, private val directory: Fil
                 for (capture in db.captures().all().filter { it.lesionId in lesionIds }) { dao.deleteResource("CAPTURE:${capture.id}"); dao.deleteOperation("CAPTURE:${capture.id}") }
                 lesionIds.forEach { dao.deleteResource("LESION:$it"); dao.deleteOperation("LESION:$it") }
                 db.patients().deletePatientTasks(id); db.patients().deletePatientDrafts(id)
+                db.clinic().deletePatientData(id)
                 db.patients().deletePatientCaptures(id); db.patients().deletePatientLesions(id); db.patients().deletePatient(id)
             }
             "LESION" -> {

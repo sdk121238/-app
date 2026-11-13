@@ -2,6 +2,7 @@
 package com.example.vitiligo
 
 import android.os.Bundle
+import android.os.Build
 import android.net.Uri
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
@@ -14,9 +15,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.*
+import com.example.vitiligo.domain.auth.AccountRole
 import com.example.vitiligo.presentation.*
 import com.example.vitiligo.presentation.components.*
 import com.example.vitiligo.presentation.theme.VitiligoTheme
+import com.example.vitiligo.presentation.auth.DoctorUnlockScreen
+import com.example.vitiligo.presentation.auth.doctorUnlockEnabled
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     /** 设置系统栏与边到边布局，并挂载 Compose 应用入口。 */
@@ -36,21 +41,37 @@ fun VitiligoApp() {
     val session by app.auth.session.collectAsState()
     val current = session
     if (current == null) VitiligoTheme { com.example.vitiligo.presentation.auth.LoginScreen() }
-    else key(current.sessionId) { AuthenticatedApp(current) }
+    else key(current.sessionId) {
+        val requiresUnlock = remember(current.sessionId) {
+            !current.offline && current.profile.role == AccountRole.HOSPITAL_STAFF && doctorUnlockEnabled(app)
+        }
+        var unlocked by remember(current.sessionId) {
+            mutableStateOf(!requiresUnlock || app.unlockedDoctorSession == current.sessionId)
+        }
+        if (Build.VERSION.SDK_INT >= 30 && !unlocked) VitiligoTheme { DoctorUnlockScreen { unlocked = true } }
+        else {
+            SideEffect { app.unlockedDoctorSession = current.sessionId }
+            AuthenticatedApp(current)
+        }
+    }
 }
 
 /** 会话改变时销毁整棵导航树，退出后不能通过系统返回重进旧账号页面。 */
 @Composable
 private fun AuthenticatedApp(session: com.example.vitiligo.domain.auth.AuthSession) {
+    val doctorWorkflow = !session.offline && session.profile.role == AccountRole.HOSPITAL_STAFF
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as VitiligoApplication
+    val scope = rememberCoroutineScope()
     VitiligoTheme {
         val navController = rememberNavController()
         val entry by navController.currentBackStackEntryAsState()
         val route = entry?.destination?.route ?: "home"
         val inCapture = route.startsWith("capture/")
         val selected = when {
-            route == "account" -> "account"
-            route == "uploads" -> "uploads"
-            route == "patients" || route.startsWith("patient/") || route.startsWith("history/") -> "patients"
+            route == "account" || route == "clinic-audit" -> "account"
+            route == "records" || (route.startsWith("history/") && entry?.arguments?.getBoolean("fromRecords") == true) -> "records"
+            route == "uploads" -> "home"
+            route == "patients" || route.startsWith("patient/") || route.startsWith("history/") || route.startsWith("timeline/") -> "patients"
             else -> "home"
         }
         /** 切换顶层页面时清理详情栈，并避免重复打开当前页面。 */
@@ -67,12 +88,37 @@ private fun AuthenticatedApp(session: com.example.vitiligo.domain.auth.AuthSessi
             val destination = "capture/${Uri.encode(lesionId)}" + (draftId?.let { "?draftId=${Uri.encode(it)}" } ?: "")
             navController.navigate(destination) { launchSingleTop = true }
         }
+
+        /** 从病例列表进入时复用该病灶的未完成拍摄，并在读取后确认导航仍属于同一会话。 */
+        fun openQuickCapture(lesionId: String, origin: String) {
+            val workspace = app.workspace
+            scope.launch {
+                val draft = workspace.drafts.latestForLesion(lesionId)
+                if (app.auth.session.value?.sessionId == session.sessionId &&
+                    app.workspace === workspace && navController.currentDestination?.route == origin
+                ) openCapture(lesionId, draft?.captureId)
+            }
+        }
+
+        /** 打开病例原有病灶路由，工作台与档案共享同一份记录。 */
+        fun openPatient(patientId: String) = navController.navigate("patient/${Uri.encode(patientId)}") { launchSingleTop = true }
+
+        /** 保存后替换采集页，并将本次采集标识交给对比页。 */
+        fun openHistory(lesionId: String, savedCaptureId: String? = null, fromRecords: Boolean = false) {
+            val destination = "history/${Uri.encode(lesionId)}" +
+                (savedCaptureId?.let { "?savedCaptureId=${Uri.encode(it)}&fromRecords=$fromRecords" } ?: "")
+            navController.navigate(destination) {
+                if (savedCaptureId != null && !fromRecords) navController.currentDestination?.id?.let { popUpTo(it) { inclusive = true } }
+                launchSingleTop = true
+            }
+        }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (!inCapture) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    listOf(Triple("home", "首页", Glyph.HOME), Triple("patients", "患者", Glyph.PATIENT), Triple("uploads", "数据管理", Glyph.TASKS), Triple("account", "我的", Glyph.PATIENT)).forEach { (destination, label, glyph) ->
+                    listOf(Triple("home", "今日", Glyph.HOME), Triple("patients", "患者", Glyph.PATIENT),
+                        Triple("records", "记录", Glyph.DOCUMENT), Triple("account", "我的", Glyph.SETTINGS)).forEach { (destination, label, glyph) ->
                         NavigationBarItem(selected = selected == destination, onClick = { navigateTop(destination) },
                             icon = { AppGlyph(glyph, tint = if (selected == destination) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }, label = { Text(label) })
                     }
@@ -81,26 +127,81 @@ private fun AuthenticatedApp(session: com.example.vitiligo.domain.auth.AuthSessi
         ) { padding ->
             // 消费 Scaffold 已处理的窗口边距，子页面不会再次重复添加状态栏或导航栏高度。
             NavHost(navController, startDestination = "home", modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                composable("home") { HomeScreen(onPatients = { navigateTop("patients") }, onUploadQueue = { navigateTop("uploads") }, onCalibrationTarget = { navController.navigate("sticker") },
-                    onCapture = { lesionId, draftId -> openCapture(lesionId, draftId) },
-                    onHistory = { navController.navigate("history/${Uri.encode(it)}") },
-                    onDrafts = { navController.navigate("drafts") }) }
-                composable("patients") { PatientScreen(onPatientSelected = { navController.navigate("patient/$it") }, onBack = { navController.popBackStack() }) }
+                composable("home") {
+                    DoctorPatientBrowser(onBack = null, workbench = DoctorWorkbenchActions(
+                            onOpenPatient = ::openPatient,
+                            onManagePatients = { navigateTop("patients") },
+                            onDrafts = { navController.navigate("drafts") },
+                            onCalibrationTarget = { navController.navigate("sticker") },
+                            onScanPatient = { navController.navigate("patient-code") },
+                            onSync = { navController.navigate("uploads") },
+                            onQuickCapture = { openQuickCapture(it, "home") },
+                    ))
+                }
+                composable("patients") {
+                    PatientScreen(onPatientSelected = ::openPatient,
+                        onScanPatient = { navController.navigate("patient-code") },
+                        onQuickCapture = { openQuickCapture(it, "patients") })
+                }
+                composable("records") {
+                    ClinicRecordsScreen { lesionId, captureId -> openHistory(lesionId, captureId, fromRecords = true) }
+                }
                 composable("patient/{patientId}") { backStack ->
-                    PatientDetailScreen(backStack.arguments?.getString("patientId") ?: "",
+                    val patientId = backStack.arguments?.getString("patientId") ?: ""
+                    PatientDetailScreen(patientId,
                         onOpenCapture = { openCapture(it) },
-                        onOpenHistory = { navController.navigate("history/$it") }, onBack = { navController.popBackStack() })
+                        onOpenHistory = { openHistory(it) }, onBack = { navController.popBackStack() },
+                        onResumeDraft = { lesionId, draftId -> openCapture(lesionId, draftId) }, doctorWorkflow = doctorWorkflow,
+                        onTimeline = { navController.navigate("timeline/${Uri.encode(patientId)}") },
+                        onOpenLesionDrafts = { lesionId -> navController.navigate("drafts?lesionId=${Uri.encode(lesionId)}") })
+                }
+                composable("timeline/{patientId}") { backStack ->
+                    val patientId = backStack.arguments?.getString("patientId").orEmpty()
+                    ClinicRecordsScreen(patientId = patientId, onBack = { navController.popBackStack() }) { lesionId, captureId ->
+                        openHistory(lesionId, captureId, fromRecords = true)
+                    }
                 }
                 composable("capture/{lesionId}?draftId={draftId}", arguments = listOf(
                     navArgument("draftId") { type = NavType.StringType; nullable = true; defaultValue = null },
                 )) { backStack ->
-                    com.example.vitiligo.camera.CaptureSessionScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() }, draftId = backStack.arguments?.getString("draftId"))
+                    val lesionId = backStack.arguments?.getString("lesionId") ?: ""
+                    com.example.vitiligo.camera.CaptureSessionScreen(lesionId, onBack = { navController.popBackStack() },
+                        draftId = backStack.arguments?.getString("draftId"), onSaved = { captureId ->
+                            if (navController.currentBackStackEntry == backStack) openHistory(lesionId, captureId)
+                        })
                 }
-                composable("drafts") { DraftsScreen(onResume = { lesionId, draftId -> openCapture(lesionId, draftId) }, onBack = { navController.popBackStack() }) }
-                composable("uploads") { UploadQueueScreen() }
-                composable("account") { com.example.vitiligo.presentation.auth.AccountScreen(session) }
-                composable("history/{lesionId}") { backStack -> CaptureHistoryScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() }, onCapture = { openCapture(it) }) }
+                composable("drafts?lesionId={lesionId}", arguments = listOf(
+                    navArgument("lesionId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                )) { backStack ->
+                    DraftsScreen(onResume = { lesionId, draftId -> openCapture(lesionId, draftId) },
+                        onBack = { navController.popBackStack() }, lesionId = backStack.arguments?.getString("lesionId"))
+                }
+                composable("uploads") { UploadQueueScreen(onBack = { navController.popBackStack() }) }
+                composable("account") {
+                    com.example.vitiligo.presentation.auth.AccountScreen(session,
+                        onAudit = if (doctorWorkflow) {{ navController.navigate("clinic-audit") }} else null)
+                }
+                composable("history/{lesionId}?savedCaptureId={savedCaptureId}&fromRecords={fromRecords}", arguments = listOf(
+                    navArgument("savedCaptureId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("fromRecords") { type = NavType.BoolType; defaultValue = false },
+                )) { backStack ->
+                    val fromRecords = backStack.arguments?.getBoolean("fromRecords") == true
+                    CaptureHistoryScreen(backStack.arguments?.getString("lesionId") ?: "", onBack = { navController.popBackStack() },
+                        onCapture = { openCapture(it) }, doctorWorkflow = doctorWorkflow,
+                        savedCaptureId = backStack.arguments?.getString("savedCaptureId"),
+                        onNextCapture = if (!fromRecords) { lesionId, draftId -> openCapture(lesionId, draftId) } else null,
+                        onFinishVisit = if (doctorWorkflow && !fromRecords) {{ navigateTop("home") }} else null)
+                }
                 composable("sticker") { CalibrationStickerScreen(onBack = { navController.popBackStack() }) }
+                if (doctorWorkflow) {
+                    composable("clinic-audit") { ClinicAuditScreen { navController.popBackStack() } }
+                }
+                composable("patient-code") {
+                    PatientQrScreen(onBack = { navController.popBackStack() }, onPatient = { id ->
+                        navController.popBackStack()
+                        openPatient(id)
+                    })
+                }
             }
         }
     }

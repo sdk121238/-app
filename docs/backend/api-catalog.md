@@ -1,5 +1,7 @@
 # 后端接口逐项清单
 
+此清单为全量设计基线。当前 P0 服务与 App V1.13 的交接、发布顺序和字段示例见 [V1.13 接口合同](v1.13-interface-contract.md)。
+
 共 75 个业务 HTTP 操作；不计对象存储签名 URL 上的实际 PUT/GET。P0/P1/P2 含义与业务约束见 [总说明](README.md)。所有路径前缀 `/api/v1`。
 
 输入/输出类型名称对应 [OpenAPI schemas](backend-v1.openapi.json)。`—` 表示无请求正文或204无响应正文；`[Type]` 表示分页集合（items、nextPageToken），PartUrls 仅含 items，不分页。所有受限字段、父子权限和版本条件还需结合总说明执行。

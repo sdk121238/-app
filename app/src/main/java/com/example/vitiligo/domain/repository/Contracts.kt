@@ -72,11 +72,5 @@ interface HistoryAligner {
     fun align(hasReliableMarker: Boolean, scaleDelta: Double): AlignmentResult
 }
 
-/** 远端上传边界；离线版本以占位实现明确返回未配置状态。 */
-interface UploadDataSource {
-    /** 将采集记录交给远端上传实现，并返回成功或失败结果。 */
-    suspend fun upload(task: UploadTask, record: CaptureRecord): Result<Unit>
-}
-
 data class QualityReport(val passed: Boolean, val issues: List<String>, val score: Double)
 data class AlignmentResult(val usable: Boolean, val scale: Double?, val reason: String? = null)

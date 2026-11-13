@@ -5,13 +5,14 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.vitiligo.data.local.VitiligoDatabase
+import com.example.vitiligo.data.repository.RoomPatientRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 
-/** 使用真实 v4/v5 SQLite 数据库验证升级至 v6 后保留离线病例、采集、草稿和同步状态。 */
+/** 使用真实 v4/v5 SQLite 数据库验证升级至 v9 后保留离线病例、采集、草稿和同步状态。 */
 @RunWith(AndroidJUnit4::class)
 class WorkspaceMigrationDeviceTest {
     /** 验证第四版数据库升级后保留离线记录，并补齐未知网络字段。 */
@@ -34,6 +35,7 @@ class WorkspaceMigrationDeviceTest {
             old.execSQL("INSERT INTO patients VALUES ('p','旧患者',NULL,123,123,1)")
             old.execSQL("INSERT INTO patients VALUES ('birthday','生日患者','2000-11-05',456,789,3)")
             old.execSQL("INSERT INTO lesions VALUES ('l','p','手背','',123,123)")
+            old.execSQL("INSERT INTO lesions VALUES ('a','p','足背','',123,500)")
             old.execSQL("INSERT INTO captures (id,lesionId,imagePath,capturedAt,deviceModel,syncStatus,version) VALUES ('c','l','/private/old.png',123,'旧手机','PENDING',1)")
             old.execSQL("INSERT INTO upload_tasks VALUES ('upload-c','c','PENDING',0,NULL)")
             old.execSQL("INSERT INTO capture_drafts VALUES ('d','l','/private/draft.png','旧手机',124,'saved-editor',1,'仅供参考')")
@@ -52,12 +54,29 @@ class WorkspaceMigrationDeviceTest {
             old.version = oldVersion
         }
         val db = Room.databaseBuilder(context, VitiligoDatabase::class.java, name)
-            .addMigrations(VitiligoDatabase.MIGRATION_4_5, VitiligoDatabase.MIGRATION_5_6).build()
+            .addMigrations(VitiligoDatabase.MIGRATION_4_5, VitiligoDatabase.MIGRATION_5_6,
+                VitiligoDatabase.MIGRATION_6_7, VitiligoDatabase.MIGRATION_7_8, VitiligoDatabase.MIGRATION_8_9).build()
         try {
             assertEquals("旧患者", db.patients().get("p")!!.name)
+            assertEquals(1, db.lesions().get("a")?.ordinal)
+            assertEquals(2, db.lesions().get("l")?.ordinal)
+            val lesion = requireNotNull(db.lesions().get("l"))
+            db.lesions().upsert(lesion.copy(createdAt = 99, ordinal = null))
+            assertEquals(2, db.lesions().get("l")?.ordinal)
             val patient = db.patients().get("p")!!
             assertNull(patient.phoneNumber); assertNull(patient.gender)
             assertNull(patient.birthYearMonth); assertNull(patient.attendingDoctorId)
+            val repository = RoomPatientRepository(db.patients(), db)
+            val local = requireNotNull(repository.get("p"))
+            assertNull(local.hospitalChartNumber)
+            repository.save(local.copy(hospitalChartNumber = "OPD-0091"))
+            db.patients().upsert(patient.copy(name = "同步后"))
+            val synced = requireNotNull(repository.get("p"))
+            assertEquals("同步后", synced.name)
+            assertEquals("OPD-0091", synced.hospitalChartNumber)
+            assertEquals(local.systemNumber, synced.systemNumber)
+            repository.save(synced.copy(hospitalChartNumber = null))
+            assertNull(repository.get("p")?.hospitalChartNumber)
             val birthday = db.patients().get("birthday")!!
             assertEquals("2000-11-05", birthday.birthDate)
             assertEquals("2000-11", birthday.birthYearMonth)

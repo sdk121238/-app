@@ -1,6 +1,20 @@
 package com.example.vitiligo.data.local
 
+import com.example.vitiligo.camera.EditorDraftSnapshot
 import com.example.vitiligo.domain.model.*
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+
+internal const val V1_STICKER_MARKER_ID = CLINIC_STICKER_ID
+
+internal fun CalibrationInfo.isVerifiedV1Sticker(): Boolean =
+    markerId == V1_STICKER_MARKER_ID && markerWidthMm == 20.0 &&
+        pixelsPerMm.isFinite() && pixelsPerMm > 0.0 && swatchRgb.size == 3 &&
+        swatchRgb.all { it.r in 0..255 && it.g in 0..255 && it.b in 0..255 } &&
+        colorCorrection?.let {
+            listOf(it.redScale, it.greenScale, it.blueScale).all { scale -> scale.isFinite() && scale > 0.0 } &&
+                listOf(it.redOffset, it.greenOffset, it.blueOffset).all(Double::isFinite)
+        } == true
 
 /** 完成时沿用草稿身份和拍摄时间，不把复核时间误写成拍摄时间。 */
 internal fun CaptureDraftEntity.completedRecord(
@@ -9,6 +23,7 @@ internal fun CaptureDraftEntity.completedRecord(
     annotation: LesionAnnotation,
 ): CaptureEntity {
     require(!referenceOnly) { "此照片仅供参考，不能完成定量分析" }
+    require(calibration.isVerifiedV1Sticker()) { "未通过标定贴检查，只能保存为参考照片" }
     require(analysis.isValid && analysis.failureReason == null) { "分析结果无效，不能完成采集" }
     require(analysis.areaMm2?.let { it.isFinite() && it > 0.0 } == true) { "分析面积无效" }
     require(analysis.colorDifference?.let { it.isFinite() && it >= 0.0 } != false) { "色差无效" }
@@ -26,19 +41,45 @@ internal fun CaptureDraftEntity.photoOnlyRecord(): CaptureEntity {
         if (referenceOnly) add("仅供参考")
         qualityNote?.takeIf { it.isNotBlank() }?.let { add(it) }
     }.joinToString("；")
-    return record(null, AnalysisResult(isValid = false, failureReason = reason), null)
+    return copy(referenceOnly = true).record(null, AnalysisResult(isValid = false, failureReason = reason), null)
 }
 
 /** 沿用草稿的原图与采集身份生成待同步历史行，并补充来源元数据。 */
 private fun CaptureDraftEntity.record(
     calibration: CalibrationInfo?, analysis: AnalysisResult, annotation: LesionAnnotation?,
-) = CaptureRecord(
-    id = captureId, lesionId = lesionId, imagePath = imagePath, capturedAt = capturedAt,
-    calibration = calibration, analysis = analysis, deviceModel = deviceModel,
-    syncStatus = SyncStatus.PENDING, annotation = annotation,
-    source = if (deviceModel.startsWith("相册导入")) "GALLERY" else "CAMERA",
-    assetKind = if (deviceModel.startsWith("相册导入")) "ANALYSIS_COPY" else "CAPTURE_IMAGE",
-    referenceOnly = referenceOnly, qualityNote = qualityNote,
-    metadataJson = if (deviceModel.startsWith("相册导入"))
-        "{\"importedAt\":$capturedAt,\"liveQc\":{\"liveGateExecuted\":false}}" else "{}",
-).toEntity()
+): CaptureEntity {
+    val gallery = deviceModel.startsWith("相册导入")
+    val editor = EditorDraftSnapshot.decode(editorState)
+    val doctorMarkerGate = !gallery && !referenceOnly && editor?.doctorLiveMarkerGatePassed == true
+    val standard = doctorMarkerGate && analysis.isValid && calibration?.isVerifiedV1Sticker() == true
+    val metadata = JsonObject().apply {
+        addProperty("clinicCaptureKind", if (standard) "STANDARD" else "NON_STANDARD")
+        if (gallery) addProperty("importedAt", capturedAt)
+        if (gallery || referenceOnly || doctorMarkerGate) add("liveQc", JsonObject().apply {
+            addProperty("liveGateExecuted", doctorMarkerGate)
+            if (doctorMarkerGate) addProperty("markerGatePassed", true)
+        })
+        val candidate = editor?.originalCandidatePoints.orEmpty()
+        if (candidate.isNotEmpty() && (annotation == null || candidate.all {
+            it.x.toDouble() <= annotation.imageWidth && it.y.toDouble() <= annotation.imageHeight
+        })) {
+            add("originalAutoCandidate", JsonObject().apply {
+                addProperty("segmentationVersion", editor?.originalCandidateVersion)
+                add("points", JsonArray().apply {
+                    candidate.forEach { point -> add(JsonObject().apply {
+                        addProperty("x", point.x)
+                        addProperty("y", point.y)
+                    }) }
+                })
+            })
+        }
+    }
+    return CaptureRecord(
+        id = captureId, lesionId = lesionId, imagePath = imagePath, capturedAt = capturedAt,
+        calibration = calibration, analysis = analysis, deviceModel = deviceModel,
+        syncStatus = SyncStatus.PENDING, annotation = annotation,
+        source = if (gallery) "GALLERY" else "CAMERA",
+        assetKind = if (gallery) "ANALYSIS_COPY" else "CAPTURE_IMAGE",
+        referenceOnly = referenceOnly, qualityNote = qualityNote, metadataJson = metadata.toString(),
+    ).toEntity()
+}

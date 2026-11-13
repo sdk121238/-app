@@ -1,7 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 网络权限用于用户主动登录/同步；离线拍照仍保存到应用私有目录。 -->
+    <!-- 联网登录与同步；后台任务在网络可用时执行并可在重启后恢复。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- 内置摄像头为可选硬件：无镜头设备仍可导入相册图片、分析和浏览病例。 -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
@@ -14,6 +17,10 @@
         android:icon="@drawable/ic_app"
         android:supportsRtl="true"
         android:theme="@style/Theme.VitiligoV1">
+        <service
+            android:name=".data.sync.WorkspaceSyncJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- 唯一 Activity 承载 Compose 导航；LAUNCHER 声明使其成为应用启动入口。 -->
         <activity
             android:name=".MainActivity"

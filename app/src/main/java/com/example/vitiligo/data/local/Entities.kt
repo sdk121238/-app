@@ -21,7 +21,10 @@ data class PatientEntity(
 
 @Entity(tableName = "lesions")
 /** 病灶表：patientId 建立逻辑归属关系，V1 通过 DAO 查询条件维持患者隔离。 */
-data class LesionEntity(@PrimaryKey val id: String, val patientId: String, val bodySite: String, val note: String, val createdAt: Long, val updatedAt: Long)
+data class LesionEntity(
+    @PrimaryKey val id: String, val patientId: String, val bodySite: String, val note: String,
+    val createdAt: Long, val updatedAt: Long, val ordinal: Int? = null,
+)
 
 @Entity(tableName = "captures")
 /** 采集宽表：分析字段可空以支持失败/未分析记录，标定及结果随原图路径一并留档。 */
@@ -67,9 +70,9 @@ fun Patient.toEntity() = PatientEntity(id, name, birthDate, createdAt, updatedAt
 fun PatientEntity.toDomain() = Patient(id, name, birthDate, createdAt, updatedAt, version,
     phoneNumber, gender, birthYearMonth, attendingDoctorId)
 /** 病灶领域对象转为 Room 行。 */
-fun Lesion.toEntity() = LesionEntity(id, patientId, bodySite, note, createdAt, updatedAt)
+fun Lesion.toEntity() = LesionEntity(id, patientId, bodySite, note, createdAt, updatedAt, ordinal)
 /** Room 病灶行转为领域对象。 */
-fun LesionEntity.toDomain() = Lesion(id, patientId, bodySite, note, createdAt, updatedAt)
+fun LesionEntity.toDomain() = Lesion(id, patientId, bodySite, note, createdAt, updatedAt, ordinal)
 /** 枚举以名称字符串形式存储，便于 SQLite 查询状态。 */
 fun UploadTask.toEntity() = UploadTaskEntity(id, captureId, status.name, attempts, lastError)
 /** 状态字符串转枚举；未知状态会报错，提示需要兼容迁移而不是静默猜测。 */

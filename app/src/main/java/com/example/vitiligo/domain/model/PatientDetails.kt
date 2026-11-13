@@ -16,6 +16,12 @@ object PatientDetails {
     /** 去除电话两端空白，将未填写的值统一为空值。 */
     fun normalizePhoneNumber(value: String?): String? = value?.trim()?.takeIf { it.isNotEmpty() }
 
+    fun phoneLast4(value: String?): String? =
+        value?.filter { it in '0'..'9' }?.takeIf { it.length >= 4 }?.takeLast(4)
+
+    fun birthYear(patient: Patient): Int? =
+        patient.birthDate?.let { return parseDate(it)?.year } ?: parseMonth(patient.birthYearMonth)?.year
+
     /** 以字段名为键返回错误，便于调用方展示校验结果，同时保持领域层不依赖界面类型。
      * 医生身份及是否可用仍须通过服务端医生列表和写入校验确认。
      */

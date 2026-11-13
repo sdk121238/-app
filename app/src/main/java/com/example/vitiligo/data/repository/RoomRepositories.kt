@@ -1,6 +1,7 @@
 /** Repository 的 Room 实现：将数据库实体映射回领域对象，向上层隐藏 DAO 与表结构细节。 */
 package com.example.vitiligo.data.repository
 
+import androidx.room.withTransaction
 import com.example.vitiligo.data.local.*
 import com.example.vitiligo.domain.model.*
 import com.example.vitiligo.domain.repository.*
@@ -8,13 +9,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 /** 患者存储适配器。 */
-class RoomPatientRepository(private val dao: PatientDao) : PatientRepository {
+class RoomPatientRepository(private val dao: PatientDao, private val database: VitiligoDatabase) : PatientRepository {
     /** 持久化患者领域对象，供后续读取与同步使用。 */
-    override suspend fun save(patient: Patient) = dao.upsert(patient.toEntity())
+    override suspend fun save(patient: Patient) = database.withTransaction {
+        dao.upsert(patient.toEntity())
+        val chart = patient.hospitalChartNumber?.trim()?.takeIf(String::isNotEmpty)
+        if (chart == null) dao.deleteChartNumber(patient.id) else dao.saveChartNumber(PatientChartNumber(patient.id, chart))
+    }
     /** 按标识读取单条患者，不存在时返回空值。 */
-    override suspend fun get(id: String) = dao.get(id)?.toDomain()
+    override suspend fun get(id: String) = dao.getWithChartNumber(id)?.toDomain()
+    fun observe(id: String): Flow<Patient?> = dao.observeWithChartNumber(id).map { it?.toDomain() }
     /** 订阅患者列表，数据变化后推送最新排序结果。 */
-    override fun observeAll(): Flow<List<Patient>> = dao.observeAll().map { list -> list.map { it.toDomain() } }
+    override fun observeAll(): Flow<List<Patient>> = dao.observeAllWithChartNumbers().map { rows -> rows.map { it.toDomain() } }
 }
 
 /** 病灶存储适配器。 */

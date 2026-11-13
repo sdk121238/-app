@@ -4,16 +4,25 @@ package com.example.vitiligo.data.repository
 import androidx.room.withTransaction
 import com.example.vitiligo.data.local.VitiligoDatabase
 import com.example.vitiligo.data.local.deleteUnreferencedCapturePhoto
+import com.example.vitiligo.data.local.deletePatientData
+import com.example.vitiligo.data.local.ClinicAudit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
-class PatientDeletionService(private val database: VitiligoDatabase, private val capturesDirectory: File) : PatientDeletion {
+class PatientDeletionService(private val database: VitiligoDatabase, private val capturesDirectory: File,
+    private val actorId: String = "offline") : PatientDeletion {
     /** 返回未能清除的照片数；数据库失败会抛出异常，事务自动回滚，照片不会提前删除。 */
     override suspend fun delete(patientId: String): Int = withContext(Dispatchers.IO) {
         require(patientId.isNotBlank())
         val paths = database.withTransaction {
             val dao = database.patients()
+            if (dao.get(patientId) != null) {
+                database.clinic().insertAudit(ClinicAudit(UUID.randomUUID().toString(), actorId,
+                    "PATIENT_DELETED", patientId, System.currentTimeMillis()))
+            }
+            database.clinic().deletePatientData(patientId)
             val images = (dao.imagePathsForPatient(patientId) + dao.draftImagePathsForPatient(patientId)).distinct()
             dao.deletePatientTasks(patientId)
             dao.deletePatientDrafts(patientId)

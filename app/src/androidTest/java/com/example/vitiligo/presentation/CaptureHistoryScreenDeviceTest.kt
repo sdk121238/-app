@@ -7,9 +7,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.vitiligo.VitiligoApplication
 import com.example.vitiligo.MainActivity
+import com.example.vitiligo.data.repository.clinicReviewBasis
+import com.example.vitiligo.data.repository.decodeClinicReviewNote
 import com.example.vitiligo.domain.model.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.util.UUID
@@ -48,7 +52,7 @@ class CaptureHistoryScreenDeviceTest {
     private fun openHistory() {
         clickText("患者")
         waitForText(patientName)
-        clickText("查看病灶与随访记录")
+        clickText(patientName)
         clickText("查看历史与趋势")
         waitForText("历史与趋势")
     }
@@ -67,7 +71,7 @@ class CaptureHistoryScreenDeviceTest {
         seed(0)
         ActivityScenario.launch(MainActivity::class.java).use {
             openHistory()
-            waitForText("等待第一份采集记录")
+            waitForText("暂无拍摄记录")
         }
     }
 
@@ -76,7 +80,7 @@ class CaptureHistoryScreenDeviceTest {
         seed(1)
         ActivityScenario.launch(MainActivity::class.java).use {
             openHistory()
-            waitForText("最近面积")
+            waitForText("暂无两次记录可比较")
             waitForText("随访变化")
         }
     }
@@ -88,7 +92,7 @@ class CaptureHistoryScreenDeviceTest {
             openHistory()
             waitForText("所选两次对比")
             runBlocking { app.database.patients().deletePatientCaptures(patientId) }
-            waitForText("等待第一份采集记录")
+            waitForText("暂无拍摄记录")
             runBlocking {
                 repeat(2) { index ->
                     app.captures.save(CaptureRecord("$lesionId-new-$index", lesionId, requireNotNull(photo).absolutePath,
@@ -98,6 +102,44 @@ class CaptureHistoryScreenDeviceTest {
             waitForText("所选两次对比")
         }
     }
+
+    @Test fun savesFirstConclusionAndAuditsDoctorOverrideOfAreaSuggestion() {
+        seed(0)
+        runBlocking {
+            val clinic = app.workspace.clinic
+            val earlier = reviewCapture("earlier", 1, 100.0)
+            val current = reviewCapture("current", 2, 130.0)
+            app.captures.save(earlier)
+            app.captures.save(current)
+
+            clinic.submitConclusion(earlier.id, "FIRST_RECORD", "", "", clinicReviewBasis(earlier, listOf(current)))
+            assertEquals("FIRST_RECORD", clinic.observeConclusion(earlier.id).first()?.assessment)
+
+            val review = clinicReviewBasis(current, listOf(earlier))
+            assertEquals("ENLARGED", review.prefillAssessment)
+            val rejected = runCatching { clinic.submitConclusion(current.id, "STABLE", "", "", review) }
+            assertTrue(rejected.exceptionOrNull() is IllegalArgumentException)
+            assertNull(clinic.observeConclusion(current.id).first())
+            assertFalse(clinic.observeAudit().first().any { it.targetId == current.id && it.action == "CONCLUSION_OVERRIDE" })
+
+            clinic.submitConclusion(current.id, "STABLE", "补充说明", "医生复核轮廓", review)
+            val conclusion = requireNotNull(clinic.observeConclusion(current.id).first())
+            val note = decodeClinicReviewNote(conclusion.note)
+            assertEquals("STABLE", conclusion.assessment)
+            assertEquals("补充说明", note.note)
+            assertEquals("医生复核轮廓", note.discrepancyReason)
+            val audit = clinic.observeAudit().first().filter { it.targetId == current.id }
+            assertTrue(audit.any { it.action == "CONCLUSION_SUBMITTED" })
+            assertTrue(audit.any { it.action == "CONCLUSION_OVERRIDE" })
+        }
+    }
+
+    private fun reviewCapture(suffix: String, time: Long, areaMm2: Double) = CaptureRecord(
+        "$lesionId-$suffix", lesionId, requireNotNull(photo).absolutePath, time,
+        calibration = CalibrationInfo(CLINIC_STICKER_ID, 20.0, 2.0, qualityScore = 1.0),
+        analysis = AnalysisResult(areaMm2 = areaMm2), deviceModel = "test", source = "CAMERA",
+        metadataJson = """{"clinicCaptureKind":"STANDARD"}""",
+    )
 
     /** 等待目标文本出现，超时后报告界面查找失败。 */
     private fun waitForText(text: String): AccessibilityNodeInfo {

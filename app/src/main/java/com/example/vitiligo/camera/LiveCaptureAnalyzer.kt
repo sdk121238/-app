@@ -24,17 +24,28 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sqrt
 import kotlin.math.roundToInt
 
-/** 经 CameraX 坐标变换后，以 PreviewView 像素坐标表示的点。 */
+/** 分析报告使用未旋转的裁切区像素坐标；映射后可用同一类型表示预览坐标。 */
 data class LivePoint(val x: Float, val y: Float)
+
+enum class LiveMarkerStatus {
+    ABSENT,
+    UNDECODED,
+    WRONG_ID,
+    MULTIPLE,
+    INVALID_GEOMETRY,
+    VALID,
+    ANALYSIS_ERROR,
+}
 
 /** 单个已分析相机帧的实时取景提示与质量指标。 */
 data class LiveFrameReport(
     val capturedAtElapsedMs: Long,
     val markerId: Int? = null,
+    /** OpenCV 解码成功的标记数量。 */
     val markerCount: Int = 0,
+    /** 唯一有效标定码的四角，坐标原点为未旋转裁切区左上角。 */
     val markerCorners: List<LivePoint> = emptyList(),
     val targetCorners: List<LivePoint> = emptyList(),
     val targetSizeRatio: Double? = null,
@@ -47,7 +58,16 @@ data class LiveFrameReport(
     val stableFrames: Int = 0,
     val guidance: String,
     val canCapture: Boolean = false,
-)
+    val markerStatus: LiveMarkerStatus = LiveMarkerStatus.ABSENT,
+    val rejectedCandidateCount: Int = 0,
+    /** 由唯一有效 V1 标定码估算的分析图像尺度，单位为分析像素/mm。 */
+    val markerPixelsPerMm: Double? = null,
+    /** 当前标定帧通过全部单帧门槛，可计入连续稳定帧。 */
+    val passesMarkerQualityChecks: Boolean = false,
+) {
+    /** 包含 OpenCV 已解码的标记和未解码的候选四边形。 */
+    val markerCandidateDetected: Boolean get() = markerCount > 0 || rejectedCandidateCount > 0
+}
 
 /** 用于相对构图和预览图像质量判断的可调工程阈值。 */
 data class LiveCaptureThresholds(
@@ -69,7 +89,6 @@ data class LiveCaptureThresholds(
  * 输入仅读取 Y 平面，按行步长、像素步长与 cropRect 还原有效灰度图；所有 OpenCV Mat 在 finally 释放，
  * ImageProxy 也在最外层 finally 归还，避免相机帧缓冲被占满。报告仅为采集工程提示，不是临床判读。
  */
-// 显式接受 CameraX 的实验坐标变换 API；算法与原有预览坐标转换行为保持一致。
 @androidx.annotation.OptIn(markerClass = [androidx.camera.view.TransformExperimental::class])
 class LiveCaptureAnalyzer(
     private val thresholds: LiveCaptureThresholds = LiveCaptureThresholds(),
@@ -78,8 +97,9 @@ class LiveCaptureAnalyzer(
     private val dictionary = Objdetect.getPredefinedDictionary(Objdetect.DICT_4X4_50)
     private val detector = ArucoDetector(dictionary, DetectorParameters())
     private val transformFactory = ImageProxyTransformFactory().apply {
+        // copyLumaCrop makes the crop origin (0, 0) and leaves the buffer orientation intact.
         setUsingCropRect(true)
-        setUsingRotationDegrees(true)
+        setUsingRotationDegrees(false)
     }
     private var lastAnalysisAt = 0L
     private var previousCorners: List<Point>? = null
@@ -93,22 +113,19 @@ class LiveCaptureAnalyzer(
             val now = SystemClock.elapsedRealtime()
             if (now - lastAnalysisAt < thresholds.minimumAnalysisIntervalMs) return
             if (lastAnalysisAt != 0L && now - lastAnalysisAt > MAX_STABILITY_GAP_MS) {
-                previousCorners = null
-                previousSceneSignature = null
-                stableFrames = 0
+                resetStability()
             }
             lastAnalysisAt = now
             val report = analyzeFrame(image, now).copy(capturedAtElapsedMs = SystemClock.elapsedRealtime())
             val sourceTransform = if (report.markerCorners.isNotEmpty()) transformFactory.getOutputTransform(image) else null
             onReport(report, sourceTransform)
         } catch (error: Exception) {
-            previousCorners = null
-            previousSceneSignature = null
-            stableFrames = 0
+            resetStability()
             onReport(
                 LiveFrameReport(
                     capturedAtElapsedMs = SystemClock.elapsedRealtime(),
                     guidance = "实时图像分析异常，请重新对准标定贴",
+                    markerStatus = LiveMarkerStatus.ANALYSIS_ERROR,
                 ),
                 null,
             )
@@ -123,41 +140,71 @@ class LiveCaptureAnalyzer(
         val gray = copyLumaCrop(image, crop)
         val ids = Mat()
         val corners = mutableListOf<Mat>()
+        val rejected = mutableListOf<Mat>()
         val laplacian = Mat()
         try {
             Imgproc.Laplacian(gray, laplacian, CvType.CV_16S, 3)
 
-            detector.detectMarkers(gray, corners, ids)
+            detector.detectMarkers(gray, corners, ids, rejected)
             val markerCount = ids.total().toInt()
-            if (markerCount == 0) return analyzeWithoutMarker(gray, laplacian, now)
-            if (markerCount != 1) return resetReport(now, "画面中有多个标记，请只保留一张标定贴")
+            if (markerCount == 0) return analyzeWithoutMarker(gray, laplacian, now, rejected.size)
+            previousSceneSignature = null
 
-            val id = IntArray(1)
-            ids.get(0, 0, id)
-            if (id[0] != MARKER_ID || corners.size != 1) {
-                return resetReport(now, "标定码编号不匹配，请使用 V1 ID 0 标定贴", id[0], markerCount)
+            val decodedId = IntArray(1)
+            if (markerCount == 1) ids.get(0, 0, decodedId)
+            val id = decodedId[0].takeIf { markerCount == 1 }
+            val report = LiveFrameReport(
+                capturedAtElapsedMs = now,
+                markerId = id,
+                markerCount = markerCount,
+                rejectedCandidateCount = rejected.size,
+                guidance = "标定码角点无效，请检查遮挡并完整对准标定贴",
+                markerStatus = LiveMarkerStatus.INVALID_GEOMETRY,
+            )
+            if (markerCount != 1) {
+                resetStability()
+                return report.copy(
+                    guidance = "画面中有多个标记，请只保留一张标定贴",
+                    markerStatus = LiveMarkerStatus.MULTIPLE,
+                )
+            }
+            if (id != MarkerDetectionResult.TARGET_ID) {
+                resetStability()
+                return report.copy(
+                    guidance = "标定码编号不匹配，请使用 V1 ID 0 标定贴",
+                    markerStatus = LiveMarkerStatus.WRONG_ID,
+                )
+            }
+            val raw = FloatArray(8) { Float.NaN }
+            corners.singleOrNull()?.takeIf { it.total() == 4L && it.channels() == 2 }?.get(0, 0, raw)
+            val markerPoints = (0 until 4).map { i -> Point(raw[i * 2].toDouble(), raw[i * 2 + 1].toDouble()) }
+            val geometry = measureLiveMarkerGeometry(markerPoints)
+            if (geometry == null || !isInsideFrame(markerPoints, gray.cols(), gray.rows())) {
+                resetStability()
+                return report
             }
 
-            val raw = FloatArray(8)
-            corners.single().get(0, 0, raw)
-            val markerPoints = (0 until 4).map { i -> Point(raw[i * 2].toDouble(), raw[i * 2 + 1].toDouble()) }
+            val sizeRatio = geometry.sidePxFromArea / min(gray.rows(), gray.cols()).toDouble()
+            val perspectiveRatio = geometry.perspectiveRatio
             // ArUco 角点对应已知标定贴局部坐标，用单应变换推算贴片外框，检查整张贴是否完整入镜。
             val targetPoints = projectTargetCorners(markerPoints)
-            val sceneMetrics = measureScene(gray, laplacian, targetPoints)
-            val minSide = (0 until 4).minOf { i -> distance(markerPoints[i], markerPoints[(i + 1) % 4]) }
-            val markerArea = polygonArea(markerPoints)
-            val sizeRatio = sqrt(markerArea.coerceAtLeast(0.0)) / min(gray.rows(), gray.cols()).toDouble()
-            val perspectiveRatio = opposingEdgeRatio(markerPoints)
+            if (!isClockwiseConvexQuad(targetPoints)) {
+                resetStability()
+                return report.copy(targetSizeRatio = sizeRatio, perspectiveRatio = perspectiveRatio)
+            }
             val centerX = targetPoints.map { it.x }.average()
             val centerY = targetPoints.map { it.y }.average()
-            val targetInFrame = targetPoints.all { it.x >= 0 && it.y >= 0 && it.x < gray.cols() && it.y < gray.rows() }
-            val swatchReadiness = inspectReferenceBlocks(gray, markerPoints)
+            val targetInFrame = isInsideFrame(targetPoints, gray.cols(), gray.rows())
+            val sceneMetrics = measureScene(gray, laplacian, if (targetInFrame) targetPoints else emptyList())
+            val swatchReadiness = if (targetInFrame) inspectReferenceBlocks(gray, markerPoints) else null
             val centered = centerX / gray.cols() in thresholds.centerMarginRatio..(1 - thresholds.centerMarginRatio) &&
                 centerY / gray.rows() in thresholds.centerMarginRatio..(1 - thresholds.centerMarginRatio)
+            val validMarkerGeometry = geometry.shortestSidePx >= MIN_MARKER_SIDE_PX && targetInFrame &&
+                perspectiveRatio >= thresholds.minimumPerspectiveRatio
 
             // 各门槛按顺序返回第一条可操作提示；任一失败都会清零稳定帧，快门需重新连续通过。
-            val invalidGeometry = when {
-                minSide < MIN_MARKER_SIDE_PX -> "标定贴像素尺寸太小，请靠近一些"
+            val issue = when {
+                geometry.shortestSidePx < MIN_MARKER_SIDE_PX -> "标定贴像素尺寸太小，请靠近一些"
                 sizeRatio < thresholds.minimumTargetSizeRatio -> "标定贴太小，请靠近一些"
                 sizeRatio > thresholds.maximumTargetSizeRatio -> "标定贴太大，请稍微后退"
                 !targetInFrame -> "标定贴或参考色块超出画面，请完整放入取景框"
@@ -166,23 +213,40 @@ class LiveCaptureAnalyzer(
                 sceneMetrics.exposure < thresholds.minimumExposure -> "病灶区域偏暗，请增加环境光或调整曝光"
                 sceneMetrics.exposure > thresholds.maximumExposure || sceneMetrics.clippedRatio > thresholds.maximumClippedPixelRatio -> "病灶区域过亮或高光溢出，请避开反光并调整曝光"
                 sceneMetrics.sharpness < thresholds.minimumSharpness -> "病灶区域不够清晰，请稳定手机并等待对焦"
-                !swatchReadiness.visible -> "参考色块对比不足或被遮挡，请检查贴片并避开阴影/反光"
+                swatchReadiness?.visible != true -> "参考色块对比不足或被遮挡，请检查贴片并避开阴影/反光"
                 else -> null
-            }
-            if (invalidGeometry != null) {
-                previousCorners = null
-                stableFrames = 0
-                return report(now, id[0], markerCount, markerPoints, targetPoints, sizeRatio, perspectiveRatio, swatchReadiness, sceneMetrics.exposure, sceneMetrics.clippedRatio, sceneMetrics.sharpness, invalidGeometry, false)
             }
 
             // 连续帧角点位移小于画幅比例阈值才累积稳定计数，轻微移动会从 1 帧重新计数。
-            stableFrames = if (isStable(markerPoints, gray.cols(), gray.rows())) stableFrames + 1 else 1
-            previousCorners = markerPoints
-            val isStable = stableFrames >= thresholds.minimumStableFrames
-            val guidance = if (isStable) "采集条件合格，请保持姿势并拍照" else "保持手机稳定，正在确认取景（$stableFrames/${thresholds.minimumStableFrames}）"
-            return report(now, id[0], markerCount, markerPoints, targetPoints, sizeRatio, perspectiveRatio, swatchReadiness, sceneMetrics.exposure, sceneMetrics.clippedRatio, sceneMetrics.sharpness, guidance, isStable)
+            val passesQuality = validMarkerGeometry && issue == null
+            if (passesQuality) {
+                stableFrames = if (isStable(markerPoints, gray.cols(), gray.rows())) stableFrames + 1 else 1
+                previousCorners = markerPoints
+            } else {
+                resetStability()
+            }
+            val canCapture = passesQuality && stableFrames >= thresholds.minimumStableFrames
+            return report.copy(
+                markerStatus = if (validMarkerGeometry) LiveMarkerStatus.VALID else LiveMarkerStatus.INVALID_GEOMETRY,
+                markerCorners = if (validMarkerGeometry) markerPoints.map(::toLivePoint) else emptyList(),
+                targetCorners = if (validMarkerGeometry) targetPoints.map(::toLivePoint) else emptyList(),
+                markerPixelsPerMm = if (validMarkerGeometry) geometry.sidePxFromArea / MarkerDetectionResult.MARKER_EDGE_MM else null,
+                targetSizeRatio = sizeRatio,
+                perspectiveRatio = perspectiveRatio,
+                referenceBlocksVisible = swatchReadiness?.visible,
+                referenceBlockContrast = swatchReadiness?.contrast,
+                meanExposure = sceneMetrics.exposure,
+                clippedPixelRatio = sceneMetrics.clippedRatio,
+                sharpness = sceneMetrics.sharpness,
+                stableFrames = stableFrames,
+                guidance = issue ?: if (canCapture) "采集条件合格，请保持姿势并拍照"
+                    else "保持手机稳定，正在确认取景（$stableFrames/${thresholds.minimumStableFrames}）",
+                canCapture = canCapture,
+                passesMarkerQualityChecks = passesQuality,
+            )
         } finally {
             corners.forEach { it.release() }
+            rejected.forEach { it.release() }
             ids.release()
             laplacian.release()
             gray.release()
@@ -190,33 +254,38 @@ class LiveCaptureAnalyzer(
     }
 
     /** 无贴模式不计算距离/角度/尺度，只用整幅预览的曝光、亮部裁切、清晰度和画面变化作拍摄提示。 */
-    private fun analyzeWithoutMarker(gray: Mat, laplacian: Mat, now: Long): LiveFrameReport {
+    private fun analyzeWithoutMarker(gray: Mat, laplacian: Mat, now: Long, rejectedCount: Int): LiveFrameReport {
         val scene = measureScene(gray, laplacian, emptyList())
-        val signature = sceneSignature(gray)
-        val previous = previousSceneSignature
-        val motion = previous?.let { prior -> signature.indices.map { kotlin.math.abs(signature[it] - prior[it]) }.average() }
-        val stable = motion != null && motion <= MAX_SCENE_MOTION
-        stableFrames = if (stable) stableFrames + 1 else 1
-        previousSceneSignature = signature
-        previousCorners = null
-
-        val issue = when {
+        val qualityIssue = when {
+            rejectedCount > 0 -> "发现候选标记但未识别标定码，请检查遮挡、对焦或标定贴位置"
             scene.exposure < thresholds.minimumExposure -> "画面偏暗，请增加环境光"
             scene.exposure > thresholds.maximumExposure || scene.clippedRatio > thresholds.maximumClippedPixelRatio -> "画面过亮或高光溢出，请避开反光"
             scene.sharpness < thresholds.minimumSharpness -> "画面不够清晰，请等待对焦并擦净镜头"
-            !stable -> "未使用标定贴：请保持手机稳定，正在确认画面"
-            stableFrames < thresholds.minimumStableFrames -> "未使用标定贴：保持手机稳定（$stableFrames/${thresholds.minimumStableFrames}）"
             else -> null
         }
-        val canCapture = issue == null
+        if (qualityIssue == null) {
+            val signature = sceneSignature(gray)
+            val motion = previousSceneSignature?.let { prior ->
+                signature.indices.map { abs(signature[it] - prior[it]) }.average()
+            }
+            stableFrames = if (motion != null && motion <= MAX_SCENE_MOTION) stableFrames + 1 else 1
+            previousSceneSignature = signature
+            previousCorners = null
+        } else {
+            resetStability()
+        }
+        val canCapture = qualityIssue == null && stableFrames >= thresholds.minimumStableFrames
         return LiveFrameReport(
             capturedAtElapsedMs = now,
             meanExposure = scene.exposure,
             clippedPixelRatio = scene.clippedRatio,
             sharpness = scene.sharpness,
             stableFrames = stableFrames,
-            guidance = issue ?: "未使用标定贴：画面条件合格，可以拍照（面积需手动标定）",
+            guidance = qualityIssue ?: if (canCapture) "未识别到标定贴，可拍参考照，不计算面积"
+                else "未使用标定贴：保持手机稳定（$stableFrames/${thresholds.minimumStableFrames}）",
             canCapture = canCapture,
+            markerStatus = if (rejectedCount > 0) LiveMarkerStatus.UNDECODED else LiveMarkerStatus.ABSENT,
+            rejectedCandidateCount = rejectedCount,
         )
     }
 
@@ -325,19 +394,14 @@ class LiveCaptureAnalyzer(
         return maxMotion <= thresholds.maximumCornerMotionRatio
     }
 
-    /** 取两组对边比例中的较小值，估算贴片透视倾斜程度。 */
-    private fun opposingEdgeRatio(points: List<Point>): Double {
-        val topBottom = ratio(distance(points[0], points[1]), distance(points[2], points[3]))
-        val leftRight = ratio(distance(points[1], points[2]), distance(points[3], points[0]))
-        return min(topBottom, leftRight)
-    }
+    private fun isInsideFrame(points: List<Point>, width: Int, height: Int): Boolean =
+        points.all { it.x >= 0 && it.y >= 0 && it.x < width && it.y < height }
 
-    /** 清空稳定历史并返回当前失败提示，避免沿用旧的通过状态。 */
-    private fun resetReport(now: Long, message: String, id: Int? = null, count: Int = 0): LiveFrameReport {
+    /** 清空稳定历史，避免沿用旧的通过状态。 */
+    private fun resetStability() {
         previousCorners = null
         previousSceneSignature = null
         stableFrames = 0
-        return LiveFrameReport(now, id, count, guidance = message)
     }
 
     /** 排除标定贴后统计皮肤区域曝光、亮部裁切比例和清晰度。 */
@@ -365,56 +429,15 @@ class LiveCaptureAnalyzer(
         }
     }
 
-    /** 将几何、色块及场景指标组装为带当前稳定计数的预览报告。 */
-    private fun report(
-        now: Long,
-        id: Int,
-        count: Int,
-        marker: List<Point>,
-        target: List<Point>,
-        sizeRatio: Double,
-        perspective: Double,
-        swatches: SwatchReadiness,
-        exposure: Double,
-        clipped: Double,
-        sharpness: Double,
-        guidance: String,
-        canCapture: Boolean,
-    ) = LiveFrameReport(
-        capturedAtElapsedMs = now,
-        markerId = id,
-        markerCount = count,
-        markerCorners = marker.map { LivePoint(it.x.toFloat(), it.y.toFloat()) },
-        targetCorners = target.map { LivePoint(it.x.toFloat(), it.y.toFloat()) },
-        targetSizeRatio = sizeRatio,
-        perspectiveRatio = perspective,
-        referenceBlocksVisible = swatches.visible,
-        referenceBlockContrast = swatches.contrast,
-        meanExposure = exposure,
-        clippedPixelRatio = clipped,
-        sharpness = sharpness,
-        stableFrames = stableFrames,
-        guidance = guidance,
-        canCapture = canCapture,
-    )
+    private fun toLivePoint(point: Point) = LivePoint(point.x.toFloat(), point.y.toFloat())
 
     /** 计算角点间欧氏距离，供边长和帧间位移评估。 */
     private fun distance(a: Point, b: Point) = hypot(a.x - b.x, a.y - b.y)
-    /** 计算短边与长边之比，并限制分母以避免除零。 */
-    private fun ratio(a: Double, b: Double) = min(a, b) / max(a, b).coerceAtLeast(1e-6)
-
-    /** 计算标记四边形面积，供画面占比估计使用。 */
-    private fun polygonArea(points: List<Point>): Double = abs(points.indices.sumOf { i ->
-        val a = points[i]
-        val b = points[(i + 1) % points.size]
-        a.x * b.y - b.x * a.y
-    }) / 2.0
 
     private data class SwatchReadiness(val visible: Boolean, val contrast: Double?)
     private data class SceneMetrics(val exposure: Double, val clippedRatio: Double, val sharpness: Double)
 
     companion object {
-        private const val MARKER_ID = 0
         private const val TARGET_WIDTH_MM = 54.0
         private const val TARGET_HEIGHT_MM = 28.0
         private const val MIN_MARKER_SIDE_PX = 32.0

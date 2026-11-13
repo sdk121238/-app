@@ -1,23 +1,151 @@
 package com.example.vitiligo.presentation
 
+import com.example.vitiligo.data.local.ClinicPlan
+import com.example.vitiligo.data.local.WorkbenchLesionCapture
 import com.example.vitiligo.data.remote.BackendException
 import com.example.vitiligo.data.sync.P0Service
+import com.example.vitiligo.domain.model.Patient
+import com.example.vitiligo.domain.model.clinicAreaChangePercent
+import com.example.vitiligo.domain.model.isClinicAreaChangeAttention
+import com.example.vitiligo.domain.model.patientSystemNumber
 import com.google.gson.JsonObject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.text.DateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
 internal enum class DoctorBrowserLevel { PATIENTS, LESIONS, CAPTURES }
-internal data class DoctorBrowserRow(val id: String, val title: String, val detail: String, val fileId: String? = null)
+internal data class DoctorBrowserRow(
+    val id: String, val title: String, val detail: String, val fileId: String? = null,
+    val caseNumber: String? = null, val attendingDoctorId: String? = null,
+)
 internal data class DoctorBrowserState(
     val level: DoctorBrowserLevel = DoctorBrowserLevel.PATIENTS,
     val query: String = "", val scope: String = "all",
     val patient: DoctorBrowserRow? = null, val lesion: DoctorBrowserRow? = null,
     val rows: List<DoctorBrowserRow> = emptyList(), val next: String? = null,
     val loading: Boolean = false, val error: String? = null, val cursorExpired: Boolean = false,
+    val exhausted: Boolean = false,
+) {
+    val completeLesionCount: Int?
+        get() = rows.size.takeIf { level == DoctorBrowserLevel.LESIONS && exhausted && !loading && error == null }
+}
+
+/** 仅提取末四位数字，用于工作台搜索和辨认患者。 */
+private fun doctorPhoneSuffix(phone: String?): String? =
+    phone?.filter(Char::isDigit)?.takeIf { it.length >= 4 }?.takeLast(4)
+
+internal fun canQuickCaptureOnlineCase(permissions: Set<String>, doctorId: String, attendingDoctorId: String?, scope: String): Boolean =
+    "capture:create" in permissions && "file:create" in permissions &&
+        (attendingDoctorId == doctorId || (attendingDoctorId == null && scope == "mine"))
+
+internal val doctorWorkbenchZone: ZoneId = ZoneId.of("Asia/Shanghai")
+private val doctorWorkbenchTime = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.SIMPLIFIED_CHINESE)
+    .withZone(doctorWorkbenchZone)
+
+internal fun doctorWorkbenchDateTime(epochMs: Long): String = doctorWorkbenchTime.format(Instant.ofEpochMilli(epochMs))
+
+internal fun doctorWorkbenchDate(epochMs: Long): LocalDate = Instant.ofEpochMilli(epochMs).atZone(doctorWorkbenchZone).toLocalDate()
+
+internal enum class DoctorFollowUpSection(val title: String) {
+    TODAY("今日待随访"), OVERDUE("逾期"), COMPLETED("今日已完成"), UPCOMING("后续预约"), UNPLANNED("未排期"),
+}
+
+internal data class DoctorFollowUpCase(val patient: Patient, val plan: ClinicPlan?)
+
+internal data class DoctorTodayStats(
+    val scheduledToday: Int,
+    val completedOfScheduledToday: Int,
+    val waitingToday: Int,
+    val pendingOverdue: Int,
+    val completedToday: Int,
+    val overdueCompletedToday: Int,
 )
+
+internal fun doctorTodayStats(patients: List<Patient>, plans: List<ClinicPlan>, today: LocalDate): DoctorTodayStats {
+    val activeIds = patients.mapTo(hashSetOf()) { it.id }
+    val active = plans.filter { it.patientId in activeIds }
+    val scheduled = active.filter { doctorWorkbenchDate(it.dueAt) == today }
+    val completed = active.filter { it.completedAt?.let(::doctorWorkbenchDate) == today }
+    val waiting = scheduled.count { it.completedAt == null }
+    return DoctorTodayStats(
+        scheduled.size, scheduled.size - waiting, waiting,
+        active.count { it.completedAt == null && doctorWorkbenchDate(it.dueAt) < today },
+        completed.size, completed.count { doctorWorkbenchDate(it.dueAt) < today },
+    )
+}
+
+/** 当前预约按上海日历日归类，保留已完成的计划状态。 */
+internal fun doctorFollowUpSections(
+    patients: List<Patient>, plans: List<ClinicPlan>, today: LocalDate,
+): Map<DoctorFollowUpSection, List<DoctorFollowUpCase>> {
+    val plansByPatient = plans.associateBy { it.patientId }
+    return patients.map { patient ->
+        DoctorFollowUpCase(patient, plansByPatient[patient.id])
+    }.groupBy { case ->
+        val plan = case.plan
+        when {
+            plan == null -> DoctorFollowUpSection.UNPLANNED
+            plan.completedAt != null -> if (doctorWorkbenchDate(plan.completedAt) == today) {
+                DoctorFollowUpSection.COMPLETED
+            } else DoctorFollowUpSection.UNPLANNED
+            doctorWorkbenchDate(plan.dueAt) < today -> DoctorFollowUpSection.OVERDUE
+            doctorWorkbenchDate(plan.dueAt) == today -> DoctorFollowUpSection.TODAY
+            else -> DoctorFollowUpSection.UPCOMING
+        }
+    }.mapValues { (_, cases) -> cases.sortedBy { it.plan?.dueAt } }
+}
+
+internal data class DoctorAreaChange(val baselineMm2: Double, val currentMm2: Double, val percent: Double) {
+    val deltaMm2 get() = currentMm2 - baselineMm2
+    val needsAttention get() = isClinicAreaChangeAttention(percent)
+}
+internal data class DoctorWorkbenchLesion(val id: String, val site: String, val change: DoctorAreaChange?)
+
+internal enum class DoctorAreaFilter(val title: String) {
+    ANY("全部变化"), INCREASE_10("增大 ≥ 10%"), INCREASE_25("增大 ≥ 25%"),
+    DECREASE_10("缩小 ≥ 10%"), DECREASE_25("缩小 ≥ 25%");
+
+    fun matches(change: DoctorAreaChange?): Boolean = when (this) {
+        ANY -> true
+        INCREASE_10 -> change != null && change.percent >= 10.0
+        INCREASE_25 -> change != null && change.percent >= 25.0
+        DECREASE_10 -> change != null && change.percent <= -10.0
+        DECREASE_25 -> change != null && change.percent <= -25.0
+    }
+}
+
+/** 同一病灶只对比最近两次标准采集，不把参考照片或其他部位算入差值。 */
+internal fun doctorWorkbenchLesions(rows: List<WorkbenchLesionCapture>): Map<String, List<DoctorWorkbenchLesion>> =
+    rows.groupBy { it.patientId to it.lesionId }.values.groupBy({ it.first().patientId }) { captures ->
+        val areas = captures.asSequence()
+            .mapNotNull { row -> row.standardArea()?.let { requireNotNull(row.capturedAt) to it } }
+            .distinctBy { (capturedAt, _) -> capturedAt }
+            .map { (_, area) -> area }
+            .take(2).toList()
+        val change = clinicAreaChangePercent(areas.getOrNull(1), areas.firstOrNull())?.let { percent ->
+            DoctorAreaChange(areas[1], areas[0], percent)
+        }
+        val lesion = captures.first()
+        DoctorWorkbenchLesion(lesion.lesionId, lesion.bodySite.trim().ifBlank { "未标注部位" }, change)
+    }
+
+/** 部位和阈值必须命中同一病灶；多处符合时展示变化幅度最大的一处。 */
+internal fun List<DoctorWorkbenchLesion>.matchingDoctorLesions(site: String?, area: DoctorAreaFilter) =
+    filter { (site == null || it.site == site) && area.matches(it.change) }
+
+internal fun List<DoctorWorkbenchLesion>.largestDoctorAreaChange(): DoctorWorkbenchLesion? =
+    filter { it.change != null }.maxByOrNull { abs(requireNotNull(it.change).percent) }
+
+internal fun List<DoctorFollowUpCase>.prioritizeDoctorAttention(evidence: Map<String, DoctorWorkbenchLesion?>): List<DoctorFollowUpCase> =
+    sortedByDescending { evidence[it.patient.id]?.change?.needsAttention == true }
 
 /** 页面内存状态，不进入 Room、SavedState 或偏好文件；调用方在主线程操作。 */
 internal class DoctorBrowserController(
@@ -77,7 +205,7 @@ internal class DoctorBrowserController(
         if (closed) return
         // 先清空旧层级和旧筛选的结果，再启动请求，返回时不恢复陈旧列表栈。
         generation++; job?.cancel(); failedCursor = null
-        mutable.value = next.copy(rows = emptyList(), next = null, error = null, loading = false, cursorExpired = false)
+        mutable.value = next.copy(rows = emptyList(), next = null, error = null, loading = false, cursorExpired = false, exhausted = false)
         load(null)
     }
 
@@ -106,7 +234,8 @@ internal class DoctorBrowserController(
                 if (!closed && generation == ticket) {
                     val combined = if (cursor == null) page.first else request.rows + page.first
                     mutable.value = request.copy(rows = combined.distinctBy { it.id },
-                        next = page.second?.takeUnless { it == cursor }, loading = false, error = null, cursorExpired = false)
+                        next = page.second?.takeUnless { it == cursor }, loading = false, error = null,
+                        cursorExpired = false, exhausted = page.second == null)
                 }
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
@@ -133,17 +262,20 @@ private fun parseDoctorPage(body: JsonObject, level: DoctorBrowserLevel): Pair<L
         when (level) {
             DoctorBrowserLevel.PATIENTS -> {
                 val doctor = item["attendingDoctor"]?.takeIf { it.isJsonObject }?.asJsonObject
-                val doctorName = when {
-                    doctor?.get("unavailable")?.takeIf { it.isJsonPrimitive }?.asBoolean == true -> "原主治医师已停用"
-                    doctor != null -> doctor.doctorText("displayName") ?: "主治医师资料不可用"
-                    item.doctorText("attendingDoctorId") != null -> "主治医师资料不可用"
-                    else -> "未关联主治医师"
-                }
-                val gender = when (item.doctorText("gender")) { "MALE" -> "男"; "FEMALE" -> "女"; "OTHER" -> "其他"; else -> "性别未知" }
-                val age = item["age"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt?.let { "$it 岁" }
+                val attending = patientAttendingLabel(doctor?.doctorText("displayName"),
+                    doctor?.get("unavailable")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean)
+                val birthDate = item.doctorText("birthDate")
+                val birthMonth = item.doctorText("birthYearMonth")
+                val age = if (birthDate == null && birthMonth == null) {
+                    item["age"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+                        ?.takeIf { it > 0 }?.let { "$it 岁" }
+                } else patientAgeLabel(birthDate, birthMonth, LocalDate.now(patientListZone))
                 DoctorBrowserRow(id, item.doctorText("name") ?: "未命名患者", listOfNotNull(
-                    gender, age, item.doctorText("birthYearMonth")?.let { "出生年月：$it" },
-                    item.doctorText("phoneNumber")?.let { "电话：$it" }, "主治：$doctorName").joinToString(" · "))
+                    patientGenderLabel(item.doctorText("gender")), age,
+                    doctorPhoneSuffix(item.doctorText("phoneNumber"))?.let { "电话尾号 $it" }, attending).joinToString(" · "),
+                    caseNumber = item.doctorText("hospitalChartNumber")?.let { "医院病历号 $it" }
+                        ?: "系统编号 ${patientSystemNumber(id)}",
+                    attendingDoctorId = item.doctorText("attendingDoctorId"))
             }
             DoctorBrowserLevel.LESIONS -> DoctorBrowserRow(id, item.doctorText("bodySite") ?: "未标注部位", item.doctorText("note") ?: "无备注")
             DoctorBrowserLevel.CAPTURES -> {

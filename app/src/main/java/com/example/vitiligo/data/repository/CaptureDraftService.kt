@@ -1,6 +1,7 @@
 package com.example.vitiligo.data.repository
 
 import androidx.room.withTransaction
+import com.example.vitiligo.camera.EditorDraftSnapshot
 import com.example.vitiligo.data.local.*
 import com.example.vitiligo.domain.model.*
 import kotlinx.coroutines.Dispatchers
@@ -10,7 +11,11 @@ import java.io.File
 import java.util.UUID
 
 /** 草稿、历史和上传队列的唯一事务边界；界面直接观察持久化草稿。 */
-class CaptureDraftService(private val database: VitiligoDatabase, private val capturesDirectory: File) {
+class CaptureDraftService(
+    private val database: VitiligoDatabase,
+    private val capturesDirectory: File,
+    private val actorId: String = "offline",
+) {
     /** 订阅持久化草稿列表，让界面随数据库变化更新。 */
     fun observeAll(): Flow<List<CaptureDraftEntity>> = database.drafts().observeAll()
 
@@ -27,6 +32,15 @@ class CaptureDraftService(private val database: VitiligoDatabase, private val ca
         deviceModel: String,
         referenceOnly: Boolean = false,
         qualityNote: String? = null,
+    ): CaptureDraftEntity = create(lesionId, path, deviceModel, referenceOnly, qualityNote, false)
+
+    internal suspend fun create(
+        lesionId: String,
+        path: String,
+        deviceModel: String,
+        referenceOnly: Boolean,
+        qualityNote: String?,
+        doctorLiveMarkerGatePassed: Boolean,
     ): CaptureDraftEntity = withContext(Dispatchers.IO) {
         database.withTransaction {
             val file = capturePhotoFile(capturesDirectory, path)
@@ -34,16 +48,37 @@ class CaptureDraftService(private val database: VitiligoDatabase, private val ca
             require(database.lesions().get(lesionId) != null) { "病灶不存在" }
             CaptureDraftEntity(
                 UUID.randomUUID().toString(), lesionId, file.path, deviceModel,
-                System.currentTimeMillis(), referenceOnly = referenceOnly, qualityNote = qualityNote,
+                System.currentTimeMillis(),
+                editorState = if (doctorLiveMarkerGatePassed && !referenceOnly && !deviceModel.startsWith("相册导入"))
+                    EditorDraftSnapshot(doctorLiveMarkerGatePassed = true).encode() else null,
+                referenceOnly = referenceOnly, qualityNote = qualityNote,
             ).also { database.drafts().upsert(it) }
         }
     }
 
     /** 确认草稿仍存在后保存编辑状态，支持继续复核。 */
     suspend fun saveEditor(id: String, state: String) {
+        require(state.length <= EditorDraftSnapshot.MAX_PAYLOAD_LENGTH) { "草稿编辑数据超出大小限制" }
         database.withTransaction {
-            requireNotNull(database.drafts().get(id)) { "草稿不存在或已完成" }
-            database.drafts().updateEditor(id, state)
+            val draft = requireNotNull(database.drafts().get(id)) { "草稿不存在或已完成" }
+            val previous = EditorDraftSnapshot.decode(draft.editorState)
+            val updated = EditorDraftSnapshot.decode(state)
+            val markerGatePassed = previous?.doctorLiveMarkerGatePassed == true
+            val existingCandidate = previous?.takeIf { it.originalCandidatePoints.isNotEmpty() }
+            val persisted = if (updated == null) {
+                require(!markerGatePassed && existingCandidate == null) { "草稿编辑数据无效" }
+                state
+            } else {
+                // A contour edit cannot grant camera provenance or replace the first automated proposal.
+                val merged = updated.copy(
+                    doctorLiveMarkerGatePassed = markerGatePassed,
+                    originalCandidatePoints = existingCandidate?.originalCandidatePoints ?: updated.originalCandidatePoints,
+                    originalCandidateVersion = existingCandidate?.originalCandidateVersion ?: updated.originalCandidateVersion,
+                )
+                if (merged == updated) state else merged.encode()
+            }
+            require(persisted.length <= EditorDraftSnapshot.MAX_PAYLOAD_LENGTH) { "草稿编辑数据超出大小限制" }
+            database.drafts().updateEditor(id, persisted)
         }
     }
 
@@ -65,6 +100,9 @@ class CaptureDraftService(private val database: VitiligoDatabase, private val ca
             require(capturePhotoFile(capturesDirectory, draft.imagePath).isFile) { "原图不存在" }
             database.captures().upsert(record(draft))
             database.uploads().upsert(UploadTaskEntity("upload-${draft.captureId}", draft.captureId, SyncStatus.PENDING.name, 0, null))
+            database.clinic().insertAudit(ClinicAudit(
+                UUID.randomUUID().toString(), actorId, "CAPTURE_FINALIZED", draft.captureId, System.currentTimeMillis(),
+            ))
             database.drafts().delete(id)
         }
     }

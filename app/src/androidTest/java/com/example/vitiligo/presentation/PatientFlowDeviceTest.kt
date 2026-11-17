@@ -50,7 +50,8 @@ class PatientFlowDeviceTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.setContent { VitiligoTheme { PatientScreen({}, onQuickCapture = { openedCapture.set(it) }) } } }
             val systemNumber = runBlocking { requireNotNull(app.patients.get(id)).systemNumber }
-            waitUntil { text(name) != null && text("系统编号 $systemNumber") != null && text("1 处病灶") != null }
+            waitUntil { text(name) != null && text("1 处病灶") != null }
+            assertFalse(nodes().any { it.text?.contains(systemNumber) == true })
             click { it.contentDescription?.toString() == "$name · 拍摄" }
             waitUntil { openedCapture.get() == lesionId }
             screenshot("qa-patients-compact.png")
@@ -132,8 +133,8 @@ class PatientFlowDeviceTest {
             assertNotNull(text("逾期 1 天"))
             assertNotNull(text("上次拍摄 · 今天"))
             assertNotNull(text("上次拍摄 · ${patientLastShotLabel(today.minusDays(20).atStartOfDay(zone).toInstant().toEpochMilli(), today)}"))
-            assertTrue(nodes().any { it.text?.contains("1990年出生") == true && it.text?.contains(" 岁") == true })
-            assertFalse(nodes().any { it.text?.contains("出生年份未知") == true })
+            assertNotNull(text("约 ${today.year - 1990} 岁 · 女"))
+            assertFalse(nodes().any { it.text?.contains("出生") == true })
             assertFalse(nodes().any { it.contentDescription?.toString() == "返回" })
             screenshot("qa-patients-identity-overdue.png")
             clickText("扫码")

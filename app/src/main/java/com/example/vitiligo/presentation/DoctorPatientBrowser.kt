@@ -291,11 +291,13 @@ private fun DoctorPatientBrowserContent(
             } else {
                 item {
                     val patient = requireNotNull(state.patient)
-                    Text(patient.title, style = MaterialTheme.typography.titleMedium)
-                    patient.caseNumber?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-                    if (patient.detail.isNotEmpty()) Text(patient.detail, style = MaterialTheme.typography.bodySmall)
-                    state.completeLesionCount?.let { Text("$it 处病灶", style = MaterialTheme.typography.bodySmall) }
-                    state.lesion?.let { Text("病灶：${it.title}", style = MaterialTheme.typography.bodyMedium) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        patient.profile?.let { profile ->
+                            PatientCardHeading(patient.title, profile)
+                            PatientCardFacts(profile, state.completeLesionCount)
+                        }
+                        state.lesion?.let { Text("病灶：${it.title}", style = MaterialTheme.typography.bodyMedium) }
+                    }
                 }
             }
             if (actions != null) {
@@ -385,9 +387,14 @@ private fun DoctorPatientBrowserContent(
             items(state.rows, key = { "online:${it.id}" }) { row ->
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(row.title, style = MaterialTheme.typography.titleMedium)
-                        row.caseNumber?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall)
+                        val profile = row.profile
+                        if (profile != null) {
+                            PatientCardHeading(row.title, profile)
+                            PatientCardFacts(profile)
+                        } else {
+                            Text(row.title, style = MaterialTheme.typography.titleMedium)
+                            if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall)
+                        }
                         if (state.level == DoctorBrowserLevel.CAPTURES) {
                             if (row.fileId != null) TextButton(onClick = { preview = row }, enabled = !state.loading) { Text("预览图片") }
                             else Text("无可预览图片")
@@ -526,6 +533,7 @@ private fun DoctorWorkbenchLocalCard(
     lesion: DoctorWorkbenchLesion?, lesionCount: Int?, today: LocalDate?,
     onOpen: () -> Unit, onCapture: (() -> Unit)? = null,
 ) {
+    val profile = patient.cardProfile(today ?: LocalDate.now(doctorWorkbenchZone))
     val lastVisit = plan?.completedAt ?: lastCapture
     val days = if (today != null && lastVisit != null) ChronoUnit.DAYS.between(doctorWorkbenchDate(lastVisit), today).coerceAtLeast(0) else null
     val status = when (section) {
@@ -535,13 +543,10 @@ private fun DoctorWorkbenchLocalCard(
         else -> section.title to ClinicStatusTone.WAITING
     }
     OutlinedCard(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(patient.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            PatientCardIdentifier(patient.hospitalChartNumber, patient.systemNumber)
-            val facts = listOfNotNull(patientIdentitySummary(patient, today ?: LocalDate.now(doctorWorkbenchZone)).takeIf { it.isNotEmpty() },
-                lesionCount?.let { "$it 处病灶" })
-            if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PatientCardHeading(patient.name, profile)
+            PatientCardFacts(profile, lesionCount)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 StatusPill(status.first, status.second)
                 if (lesion?.change?.needsAttention == true) StatusPill("需关注", ClinicStatusTone.OVERDUE)
@@ -549,9 +554,12 @@ private fun DoctorWorkbenchLocalCard(
             if (section == DoctorFollowUpSection.COMPLETED && plan?.completedAt != null) {
                 Text("本次就诊 · ${doctorWorkbenchDateTime(plan.completedAt)}", style = MaterialTheme.typography.labelMedium)
             } else {
-                Text(when (days) { null -> "暂无随访"; 0L -> "上次随访 · 今天"; else -> "上次随访 · ${days} 天前" },
-                    style = MaterialTheme.typography.bodySmall)
-                if (plan != null) Text("复诊日期 · ${doctorWorkbenchDateTime(plan.dueAt)}", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(when (days) { null -> "暂无随访"; 0L -> "上次随访 · 今天"; else -> "上次随访 · ${days} 天前" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (plan != null) Text("复诊日期 · ${doctorWorkbenchDateTime(plan.dueAt)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             lesion?.change?.let { change ->
                 val percent = String.format(Locale.SIMPLIFIED_CHINESE, "%+.1f%%", change.percent)

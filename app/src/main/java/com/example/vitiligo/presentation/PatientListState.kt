@@ -147,11 +147,3 @@ internal fun patientAttendingLabel(name: String?, unavailable: Boolean?): String
     !name.isNullOrBlank() -> "主治医生 $name"
     else -> null
 }
-
-internal fun patientIdentitySummary(patient: Patient, today: LocalDate = LocalDate.now(patientListZone)): String {
-    val gender = patientGenderLabel(patient.gender)
-    val birthYear = PatientDetails.birthYear(patient)?.let { "${it}年出生" }
-    val age = patientAgeLabel(patient.birthDate, patient.birthYearMonth, today)
-    val phone = PatientDetails.phoneLast4(patient.phoneNumber)?.let { "电话尾号 $it" }
-    return listOfNotNull(gender, birthYear, age, phone).joinToString(" · ")
-}

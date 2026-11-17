@@ -7,7 +7,6 @@ import com.example.vitiligo.data.sync.P0Service
 import com.example.vitiligo.domain.model.Patient
 import com.example.vitiligo.domain.model.clinicAreaChangePercent
 import com.example.vitiligo.domain.model.isClinicAreaChangeAttention
-import com.example.vitiligo.domain.model.patientSystemNumber
 import com.google.gson.JsonObject
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +23,7 @@ import kotlin.math.abs
 internal enum class DoctorBrowserLevel { PATIENTS, LESIONS, CAPTURES }
 internal data class DoctorBrowserRow(
     val id: String, val title: String, val detail: String, val fileId: String? = null,
-    val caseNumber: String? = null, val attendingDoctorId: String? = null,
+    val profile: PatientCardProfile? = null, val attendingDoctorId: String? = null,
 )
 internal data class DoctorBrowserState(
     val level: DoctorBrowserLevel = DoctorBrowserLevel.PATIENTS,
@@ -270,11 +269,9 @@ private fun parseDoctorPage(body: JsonObject, level: DoctorBrowserLevel): Pair<L
                     item["age"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
                         ?.takeIf { it > 0 }?.let { "$it 岁" }
                 } else patientAgeLabel(birthDate, birthMonth, LocalDate.now(patientListZone))
-                DoctorBrowserRow(id, item.doctorText("name") ?: "未命名患者", listOfNotNull(
-                    patientGenderLabel(item.doctorText("gender")), age,
-                    doctorPhoneSuffix(item.doctorText("phoneNumber"))?.let { "电话尾号 $it" }, attending).joinToString(" · "),
-                    caseNumber = item.doctorText("hospitalChartNumber")?.let { "医院病历号 $it" }
-                        ?: "系统编号 ${patientSystemNumber(id)}",
+                DoctorBrowserRow(id, item.doctorText("name") ?: "未命名患者", detail = "",
+                    profile = PatientCardProfile(age, patientGenderLabel(item.doctorText("gender")),
+                        item.doctorText("hospitalChartNumber"), doctorPhoneSuffix(item.doctorText("phoneNumber")), attending),
                     attendingDoctorId = item.doctorText("attendingDoctorId"))
             }
             DoctorBrowserLevel.LESIONS -> DoctorBrowserRow(id, item.doctorText("bodySite") ?: "未标注部位", item.doctorText("note") ?: "无备注")

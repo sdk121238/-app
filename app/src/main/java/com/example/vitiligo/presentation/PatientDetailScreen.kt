@@ -121,6 +121,7 @@ fun PatientDetailScreen(
     val creation by vm.creation.collectAsStateWithLifecycle()
     val patientFlow = remember(workspace, patientId) { workspace.patients.observe(patientId) }
     val patient by patientFlow.collectAsStateWithLifecycle(initialValue = null)
+    val today = rememberPatientListToday()
     val doctorWorkspace = workspace.takeIf { doctorWorkflow }
     val (latestCaptures, drafts) = run {
         val database = workspace.database
@@ -190,11 +191,15 @@ fun PatientDetailScreen(
         }
         patient?.let { record ->
             item {
-                InfoCard("基本信息", listOfNotNull(
-                    record.hospitalChartNumber?.let { "医院病历号 $it" },
-                    "系统编号 ${record.systemNumber}",
-                    patientIdentitySummary(record).takeIf { it.isNotEmpty() },
-                ).joinToString("\n"))
+                val profile = record.cardProfile(today)
+                OutlinedCard(Modifier.fillMaxWidth(),
+                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("基本信息", style = MaterialTheme.typography.titleSmall)
+                        PatientCardDemographics(profile)
+                        PatientCardFacts(profile, lesions.size)
+                    }
+                }
             }
         }
         if (patient != null) item(key = "case-clinic-actions") {

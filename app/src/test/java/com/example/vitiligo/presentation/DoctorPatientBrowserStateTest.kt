@@ -84,14 +84,18 @@ class DoctorPatientBrowserStateTest {
 
     @Test fun onlineLesionCountUsesCompleteDeduplicatedDetailWithoutExtraRequests() = runTest {
         val api = Api().apply { reply = { path -> when {
-            path.startsWith("/patients?") -> """{"items":[{"id":"p","name":"患者","attendingDoctor":{"displayName":"李医生"}}]}"""
+            path.startsWith("/patients?") -> """{"items":[{"id":"p","name":"患者","age":42,
+                "attendingDoctor":{"displayName":"李医生"}}]}"""
             "pageToken" in path -> """{"items":[{"id":"l1"},{"id":"l2"}]}"""
             else -> """{"items":[{"id":"l1"}],"nextPageToken":"next"}"""
         } } }
         val browser = DoctorBrowserController(P0Service(api), backgroundScope, StandardTestDispatcher(testScheduler)) { true }
         browser.search("", "all"); runCurrent()
         assertEquals(1, api.paths.size)
-        assertEquals("主治医生 李医生", browser.state.value.rows.single().detail)
+        val profile = requireNotNull(browser.state.value.rows.single().profile)
+        assertEquals("主治医生 李医生", profile.attending)
+        assertEquals("42 岁", profile.age)
+        assertNull(profile.chartNumber)
         browser.open(browser.state.value.rows.single()); runCurrent()
         assertNull(browser.state.value.completeLesionCount)
         browser.more(); runCurrent()

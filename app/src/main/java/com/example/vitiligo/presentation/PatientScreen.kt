@@ -190,7 +190,6 @@ fun PatientScreen(
                 val open = { onPatientSelected(patient.id) }
                 CompactPatientCard(
                     patient = patient,
-                    systemNumber = entry.systemNumber,
                     attending = patientAttendingLabel(knownDoctor, patient.attendingDoctorUnavailable),
                     lesionCount = lesions?.size,
                     status = status,
@@ -219,21 +218,10 @@ internal fun PatientCaseScopeTabs(online: Boolean, onSelect: (Boolean) -> Unit) 
     }
 }
 
-@Composable
-internal fun PatientCardIdentifier(hospitalChartNumber: String?, systemNumber: String) {
-    if (!hospitalChartNumber.isNullOrBlank()) {
-        Text("医院病历号 $hospitalChartNumber", style = MaterialTheme.typography.labelLarge)
-    } else {
-        Text("系统编号 $systemNumber", style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompactPatientCard(
     patient: Patient,
-    systemNumber: String,
     attending: String?,
     lesionCount: Int?,
     status: PatientListStatus,
@@ -245,33 +233,14 @@ private fun CompactPatientCard(
     onToggleArchive: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val profile = patient.cardProfile(today, attending)
+    val followUp = if (status.archived) null else status.followUpLabel(today)
+    val newLesions = !status.archived && status.hasNewLesions
     OutlinedCard(onClick = onOpen, enabled = enabled, modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-            verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(patient.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                PatientCardIdentifier(patient.hospitalChartNumber, systemNumber)
-                val facts = listOfNotNull(patientIdentitySummary(patient, today).takeIf { it.isNotEmpty() },
-                    attending, lesionCount?.let { "$it 处病灶" })
-                if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("上次拍摄 · ${patientLastShotLabel(status.lastVisitAt, today)}", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!status.archived) {
-                    status.dueAt?.let {
-                        Text("复诊日期 · ${patientDueDateLabel(it)}", style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        status.followUpLabel(today)?.let {
-                            StatusPill(it, if (status.followUpFilter(today) == PatientListFilter.OVERDUE) ClinicStatusTone.OVERDUE else ClinicStatusTone.WAITING)
-                        }
-                        if (status.hasNewLesions) StatusPill(PatientListFilter.NEW_LESIONS.label)
-                    }
-                }
-            }
-            Column(horizontalAlignment = Alignment.End) {
+        Column(Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PatientCardHeading(patient.name, profile) {
                 Box {
                     TextButton(onClick = { menu = true }, enabled = enabled,
                         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -285,11 +254,36 @@ private fun CompactPatientCard(
                             onClick = { menu = false; onToggleArchive() })
                     }
                 }
-                if (onCapture != null) {
-                    val label = if (lesionCount == 1) "拍摄" else "选择病灶"
-                    TextButton(onClick = onCapture, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier.semantics { contentDescription = "${patient.name} · $label" }) {
-                        Text(label)
+            }
+            PatientCardFacts(profile, lesionCount)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("上次拍摄 · ${patientLastShotLabel(status.lastVisitAt, today)}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                status.dueAt?.takeUnless { status.archived }?.let {
+                    Text("复诊日期 · ${patientDueDateLabel(it)}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (followUp != null || newLesions || onCapture != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        followUp?.let {
+                            StatusPill(it, if (status.followUpFilter(today) == PatientListFilter.OVERDUE)
+                                ClinicStatusTone.OVERDUE else ClinicStatusTone.WAITING)
+                        }
+                        if (newLesions) StatusPill(PatientListFilter.NEW_LESIONS.label)
+                    }
+                    if (onCapture != null) {
+                        val label = if (lesionCount == 1) "拍摄" else "选择病灶"
+                        TextButton(onClick = onCapture, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.semantics { contentDescription = "${patient.name} · $label" }) {
+                            AppGlyph(Glyph.CAMERA, Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(label)
+                        }
                     }
                 }
             }

@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(entities = [PatientEntity::class, LesionEntity::class, CaptureEntity::class, UploadTaskEntity::class, CaptureDraftEntity::class,
     RemoteResourceEntity::class, SyncOperationEntity::class, SyncValueEntity::class,
     ClinicPlan::class, ClinicConsent::class, ClinicConclusion::class, ClinicAudit::class,
-    PatientArchive::class, LesionOrdinal::class, PatientChartNumber::class], version = 9, exportSchema = false)
+    PatientArchive::class, LesionOrdinal::class, PatientChartNumber::class], version = 11, exportSchema = false)
 abstract class VitiligoDatabase : RoomDatabase() {
     /** 患者表访问对象。 */
     abstract fun patients(): PatientDao
@@ -27,6 +27,18 @@ abstract class VitiligoDatabase : RoomDatabase() {
     abstract fun clinic(): ClinicDao
 
     companion object {
+        val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE capture_drafts ADD COLUMN replacesCaptureId TEXT")
+            }
+        }
+
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE capture_drafts ADD COLUMN banlanOrigin TEXT")
+            }
+        }
+
         val MIGRATION_8_9: Migration = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS patient_chart_numbers (patientId TEXT NOT NULL PRIMARY KEY, hospitalChartNumber TEXT NOT NULL)")

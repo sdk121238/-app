@@ -420,7 +420,7 @@ private fun CompareLatestCaptures(newer: CaptureRecord, older: CaptureRecord) {
 
 /** 使用自绘折线显示已保存结果，单个数值显示为一个点，缺失值不伪装为零。 */
 @Composable
-private fun TrendChart(title: String, values: List<Double>, display: (Double) -> String = { formatValue(it) }) {
+internal fun TrendChart(title: String, values: List<Double>, timestamps: List<Long>? = null, connect: List<Boolean>? = null, display: (Double) -> String = { formatValue(it) }) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall)
         if (values.isEmpty()) Text("暂无可绘制的数据", style = MaterialTheme.typography.bodySmall)
@@ -433,15 +433,25 @@ private fun TrendChart(title: String, values: List<Double>, display: (Double) ->
                 val spread = (max - min).takeIf { it > 0.0 } ?: 1.0
                 val inset = 8.dp.toPx()
                 val points = values.mapIndexed { index, value ->
-                    val x = if (values.size == 1) size.width / 2 else inset + (size.width - inset * 2) * index / (values.size - 1)
+                    val times = timestamps?.takeIf { it.size == values.size }
+                    val elapsed = times?.let { it.last().toDouble() - it.first().toDouble() } ?: 0.0
+                    val ratio = when {
+                        times != null && elapsed > 0 -> (times[index].toDouble() - times.first().toDouble()) / elapsed
+                        times != null -> 0.5
+                        values.size > 1 -> index.toDouble() / (values.size - 1)
+                        else -> 0.5
+                    }
+                    val x = inset + (size.width - inset * 2) * ratio.toFloat()
                     val y = size.height - inset - ((value - min) / spread * (size.height - inset * 2)).toFloat()
                     androidx.compose.ui.geometry.Offset(x, y)
                 }
                 listOf(.25f, .75f).forEach { ratio -> drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, size.height * ratio), androidx.compose.ui.geometry.Offset(size.width, size.height * ratio), 1.dp.toPx()) }
-                points.zipWithNext().forEach { (start, end) -> drawLine(chartColor, start, end, 3.dp.toPx()) }
+                points.zipWithNext().forEachIndexed { index, (start, end) ->
+                    if (connect?.getOrNull(index) != false) drawLine(chartColor, start, end, 3.dp.toPx())
+                }
                 points.forEach { drawCircle(chartColor, 4.dp.toPx(), it) }
             }
-            Text("最早 ${display(values.first())}  →  最近 ${display(values.last())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("最早 ${display(values.first())} · 最近 ${display(values.last())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

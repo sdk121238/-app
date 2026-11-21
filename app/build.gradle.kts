@@ -3,6 +3,9 @@ import java.time.format.DateTimeFormatter
 import java.nio.file.Files
 import com.android.build.api.artifact.SingleArtifact
 
+val banlanVersionName = "1.20.2"
+val banlanVersionCode = 32
+
 plugins {
     // Android 应用、Kotlin/Compose 编译与 Room 注解处理器。
     id("com.android.application")
@@ -23,6 +26,7 @@ android {
         versionCode = 20
         versionName = "1.15.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "BANLAN", "false")
         vectorDrawables.useSupportLibrary = true
         // 手机版本只携带 arm64 OpenCV，控制 APK 体积。
         ndk { abiFilters += "arm64-v8a" }
@@ -32,6 +36,16 @@ android {
         compose = true
         buildConfig = true
     }
+
+    buildTypes {
+        create("banlanDebug") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".banlan"
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "BANLAN", "true")
+        }
+    }
+    if (providers.gradleProperty("banlanTest").orNull == "true") testBuildType = "banlanDebug"
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -85,7 +99,12 @@ dependencies {
 androidComponents.onVariants { variant ->
     val capitalized = variant.name.replaceFirstChar { it.uppercase() }
     val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
-    val version = android.defaultConfig.versionName
+    val banlan = variant.name == "banlanDebug"
+    val version = if (banlan) banlanVersionName else android.defaultConfig.versionName
+    if (banlan) variant.outputs.forEach { output ->
+        output.versionName.set(banlanVersionName)
+        output.versionCode.set(banlanVersionCode)
+    }
     val archiveApk = tasks.register("archive${capitalized}Apk") {
         group = "distribution"
         description = "保存 ${variant.name} 的独立版本 APK"
@@ -100,7 +119,8 @@ androidComponents.onVariants { variant ->
             val directory = rootProject.layout.projectDirectory.dir("output").asFile.apply { mkdirs() }
             sources.forEachIndexed { index, source ->
                 val unsigned = if (source.name.contains("unsigned")) "-unsigned" else ""
-                val name = "vitiligo-v$version-phone-arm64-${variant.name}$unsigned-$stamp-${index+1}.apk"
+                val packageLabel = if (banlan) "banlan-m2" else "vitiligo"
+                val name = "$packageLabel-v$version-phone-arm64-${variant.name}$unsigned-$stamp-${index+1}.apk"
                 val destination = directory.resolve(name)
                 Files.copy(source.toPath(), destination.toPath())
                 logger.lifecycle("已保留版本安装包：${destination.absolutePath}")

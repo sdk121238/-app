@@ -26,7 +26,7 @@ class PatientWorkspace(
         .addMigrations(VitiligoDatabase.MIGRATION_1_2, VitiligoDatabase.MIGRATION_2_3,
             VitiligoDatabase.MIGRATION_3_4, VitiligoDatabase.MIGRATION_4_5,
             VitiligoDatabase.MIGRATION_5_6, VitiligoDatabase.MIGRATION_6_7, VitiligoDatabase.MIGRATION_7_8,
-            VitiligoDatabase.MIGRATION_8_9).build()
+            VitiligoDatabase.MIGRATION_8_9, VitiligoDatabase.MIGRATION_9_10, VitiligoDatabase.MIGRATION_10_11).build()
     val clinic = ClinicService(database, actorId)
     val patients = RoomPatientRepository(object : PatientDao by database.patients() {
         /** 在同一事务保存本机病例和审计。 */

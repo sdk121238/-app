@@ -4,6 +4,7 @@ import com.example.vitiligo.camera.EditorDraftSnapshot
 import com.example.vitiligo.domain.model.*
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 
 internal const val V1_STICKER_MARKER_ID = CLINIC_STICKER_ID
 
@@ -44,7 +45,51 @@ internal fun CaptureDraftEntity.photoOnlyRecord(): CaptureEntity {
     return copy(referenceOnly = true).record(null, AnalysisResult(isValid = false, failureReason = reason), null)
 }
 
-/** 沿用草稿的原图与采集身份生成待同步历史行，并补充来源元数据。 */
+/** 消费版归档只接受通过实时小贴门控的相机照片，供本机显示与复拍。 */
+internal fun CaptureDraftEntity.banlanRecord(
+    calibration: CalibrationInfo?, analysis: AnalysisResult?, annotation: LesionAnnotation?, tag: String?,
+    resumed: Boolean = false, patchBatch: String? = null, appearanceReason: String? = null,
+): CaptureEntity {
+    require(banlanOrigin != "DEBUG_INJECTED" && deviceModel != "合成测试") { "测试图片不能存入个人记录" }
+    val origin = banlanOrigin ?: if (deviceModel.startsWith("相册导入")) "ALBUM_IMPORT" else "UNKNOWN"
+    val measured = calibration != null && analysis != null && annotation != null
+    require(measured || calibration == null && analysis == null && annotation == null)
+    val archived = if (measured) {
+        require(origin == "CAMERA_LIVE" && !deviceModel.startsWith("相册导入") &&
+            EditorDraftSnapshot.decode(editorState)?.doctorLiveMarkerGatePassed == true) { "这张照片只能记下样子" }
+        completedRecord(checkNotNull(calibration), checkNotNull(analysis), checkNotNull(annotation))
+    } else photoOnlyRecord()
+    val metadata = JsonParser.parseString(archived.metadataJson).asJsonObject.apply {
+        addProperty("banlanOriginalSource", origin)
+        if (resumed) addProperty("banlanWorkflow", "RESUMED_DRAFT")
+        patchBatch?.takeIf(String::isNotBlank)?.let { addProperty("banlanPatchBatch", it) }
+        addProperty("banlanCaptureType", if (measured) "MEASURED" else "APPEARANCE_ONLY")
+        if (!measured && appearanceReason != null) addProperty("banlanAppearanceReason", appearanceReason)
+        if (measured) {
+            addProperty("calibrationVersion", "banlan-patch-v1")
+            getAsJsonObject("liveQc").apply {
+                addProperty("captureParametersLocked", true)
+                addProperty("allChecksPassed", true)
+                val scale = checkNotNull(calibration).pixelsPerMm
+                val points = EditorDraftSnapshot.decode(editorState)?.points.orEmpty()
+                if (points.size == 4) {
+                    val width = points.maxOf { it.x } - points.minOf { it.x }
+                    val height = points.maxOf { it.y } - points.minOf { it.y }
+                    if (width > 0 && height > 0) addProperty("boxAreaMm2", width.toDouble() * height / (scale * scale))
+                }
+                archived.calibrationQuality?.takeIf(Double::isFinite)?.let { addProperty("stillPhotoQuality", it) }
+            }
+        }
+        if (!tag.isNullOrBlank()) {
+            val labels = tag.trim().take(160)
+            addProperty("banlanTag", labels)
+            add("banlanTags", JsonArray().apply { labels.split('、').forEach(::add) })
+        }
+    }
+    return archived.copy(source = origin, syncStatus = SyncStatus.LOCAL_ONLY.name, metadataJson = metadata.toString())
+}
+
+/** 沿用草稿的原图与采集身份生成历史行，并补充来源元数据。 */
 private fun CaptureDraftEntity.record(
     calibration: CalibrationInfo?, analysis: AnalysisResult, annotation: LesionAnnotation?,
 ): CaptureEntity {

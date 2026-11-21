@@ -6,7 +6,7 @@
 
 - [逐项接口清单](api-catalog.md)：按模块、优先级列出方法、地址、输入、输出与授权范围。
 - [OpenAPI 3.0.3](backend-v1.openapi.json)：与清单同源生成，可用于接口工具导入、服务端桩及客户端 DTO 对接。
-- [现有登录约定](../auth-api-contract.md)：保持 login、refresh、logout、me 四个入口兼容。
+- [现有登录约定](../backend-app-integration.md)：保持 login、refresh、logout、me 四个入口兼容。
 - [合同生成器](generate_contract.py)：接口目录和 OpenAPI 的共同维护源，运行 `python docs/backend/generate_contract.py` 重新生成；不会生成或启动后端服务。总说明手工维护。
 
 ## 1. 当前实现与实施边界

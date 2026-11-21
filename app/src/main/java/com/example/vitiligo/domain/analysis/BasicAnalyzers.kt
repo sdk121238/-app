@@ -14,18 +14,6 @@ class BasicCalibrationAnalyzer : CalibrationAnalyzer {
     }
 }
 
-class BasicQualityChecker : QualityChecker {
-    /** 根据清晰度、曝光范围和标记可见性逐项列出不合格原因。 */
-    override fun check(sharpness: Double, exposure: Double, markerVisible: Boolean): QualityReport {
-        val issues = buildList {
-            if (sharpness < 0.45) add("图像清晰度不足")
-            if (exposure !in 0.15..0.9) add("曝光不合格")
-            if (!markerVisible) add("未识别到标定贴")
-        }
-        return QualityReport(issues.isEmpty(), issues, (1.0 - issues.size / 3.0).coerceAtLeast(0.0))
-    }
-}
-
 class BasicLesionAnalyzer : LesionAnalyzer {
     /** 将像素面积按比例平方换算为 mm²，并用 CIE Lab 欧氏距离给出基础 ΔE。 */
     override fun analyze(pixelCount: Int, averageColor: LabColor, referenceColor: LabColor, calibration: CalibrationInfo): AnalysisResult {
@@ -42,13 +30,4 @@ class BasicLesionAnalyzer : LesionAnalyzer {
             (first.a - second.a) * (first.a - second.a) +
             (first.b - second.b) * (first.b - second.b),
     )
-}
-
-class BasicHistoryAligner : HistoryAligner {
-    /** 当前仅校验标记可信度和尺度差，不能替代图像特征配准或临床复核。 */
-    override fun align(hasReliableMarker: Boolean, scaleDelta: Double): AlignmentResult {
-        if (!hasReliableMarker) return AlignmentResult(false, null, "历史图像缺少可靠标定贴")
-        if (scaleDelta <= 0.8 || scaleDelta >= 1.2) return AlignmentResult(false, null, "历史图像尺度差异过大")
-        return AlignmentResult(true, scaleDelta)
-    }
 }

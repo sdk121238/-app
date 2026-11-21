@@ -44,3 +44,16 @@ internal fun WorkbenchLesionCapture.standardArea(): Double? {
 /** 统一排除历史照片、参考照片和缺少有效测量的记录。 */
 internal fun CaptureRecord.standardClinicArea(): Double? =
     if (isStandardClinicCapture()) analysis?.areaMm2 else null
+
+/** 同一小斑点的曲线和手账采用最近一次测量的算法、标定版本，避免混合计量口径。 */
+internal fun compatibleMeasurementRecords(records: List<CaptureRecord>): List<CaptureRecord> {
+    fun version(record: CaptureRecord): String? = runCatching {
+        com.google.gson.JsonParser.parseString(record.metadataJson).asJsonObject["calibrationVersion"]
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    }.getOrNull()?.takeIf(String::isNotBlank)
+    val measured = records.filter { it.standardClinicArea() != null }.sortedBy { it.capturedAt }
+    val latest = measured.lastOrNull() ?: return emptyList()
+    val calibration = version(latest) ?: return emptyList()
+    return measured.filter { it.lesionId == latest.lesionId && version(it) == calibration &&
+        it.analysis?.algorithmVersion == latest.analysis?.algorithmVersion }
+}

@@ -82,6 +82,7 @@ import kotlinx.coroutines.flow.Flow
     @Query("SELECT * FROM lesions") suspend fun all(): List<LesionEntity>
     /** 按标识移除病灶记录，由调用方协调关联数据清理。 */
     @Query("DELETE FROM lesions WHERE id = :id") suspend fun delete(id: String)
+    @Query("DELETE FROM lesion_ordinals WHERE lesionId = :id") suspend fun deleteOrdinal(id: String)
     /** 写入病灶记录，相同主键时替换已有行。 */
     @Transaction suspend fun upsert(entity: LesionEntity) {
         reserveOrdinal(entity.id, entity.patientId)
@@ -130,6 +131,8 @@ data class WorkbenchLesionCapture(
     @Query("SELECT * FROM captures") suspend fun all(): List<CaptureEntity>
     /** 按标识移除采集记录，由调用方协调关联数据清理。 */
     @Query("DELETE FROM captures WHERE id = :id") suspend fun delete(id: String)
+    @Query("SELECT imagePath FROM captures WHERE lesionId = :id") suspend fun imagePathsForSpot(id: String): List<String>
+    @Query("DELETE FROM captures WHERE lesionId = :id") suspend fun deleteForSpot(id: String)
     /** 写入采集记录，相同主键时替换已有行。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: CaptureEntity)
     /** 按标识读取单条采集，不存在时返回空值。 */
@@ -169,6 +172,8 @@ data class WorkbenchLesionCapture(
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(entity: CaptureDraftEntity)
     /** 按标识读取单条草稿，不存在时返回空值。 */
     @Query("SELECT * FROM capture_drafts WHERE captureId = :id") suspend fun get(id: String): CaptureDraftEntity?
+    @Query("SELECT * FROM capture_drafts WHERE replacesCaptureId = :id LIMIT 1")
+    suspend fun getReplacement(id: String): CaptureDraftEntity?
     /** 订阅草稿列表，数据变化后推送最新排序结果。 */
     @Query("SELECT * FROM capture_drafts ORDER BY capturedAt DESC, captureId DESC") fun observeAll(): Flow<List<CaptureDraftEntity>>
     /** 从当前病例查找可恢复草稿，最近一次排在首位。 */
@@ -179,6 +184,8 @@ data class WorkbenchLesionCapture(
     suspend fun getForLesion(lesionId: String): CaptureDraftEntity?
     /** 按标识移除草稿记录，由调用方协调关联数据清理。 */
     @Query("DELETE FROM capture_drafts WHERE captureId = :id") suspend fun delete(id: String)
+    @Query("SELECT imagePath FROM capture_drafts WHERE lesionId = :id") suspend fun imagePathsForSpot(id: String): List<String>
+    @Query("DELETE FROM capture_drafts WHERE lesionId = :id") suspend fun deleteForSpot(id: String)
     /** 保存草稿编辑状态，使退出页面后仍可恢复复核。 */
     @Query("UPDATE capture_drafts SET editorState = :state WHERE captureId = :id") suspend fun updateEditor(id: String, state: String)
     /** 列出全部草稿照片引用，供清理文件前检查是否仍被使用。 */

@@ -7,6 +7,13 @@ import org.junit.Test
 
 /** 测试服务实际调用的纯转换边界，确保草稿转历史不更换身份、不丢失拍摄元数据。 */
 class CaptureDraftRecordConsistencyJvmTest {
+    @Test fun consumerTagsAreNotTruncatedWhenLifeAndFeelingsAreCombined() {
+        val labels = listOf("日晒", "换季", "护肤或外用", "其他", "疼痛", "渗液", "短期内迅速变大")
+        val archived = draft.banlanRecord(null, null, null, labels.joinToString("、"))
+        val metadata = JsonParser.parseString(archived.metadataJson).asJsonObject
+        assertEquals(labels.joinToString("、"), metadata["banlanTag"].asString)
+        assertEquals(labels, metadata.getAsJsonArray("banlanTags").map { it.asString })
+    }
     private val draft = CaptureDraftEntity("stable-id", "lesion", "captures/photo.jpg", "phone", 123L, "editor")
     private val calibration = CalibrationInfo(CLINIC_STICKER_ID, 20.0, 3.0, qualityScore = 0.9,
         swatchRgb = listOf(RgbColor(10, 10, 10), RgbColor(128, 128, 128), RgbColor(245, 245, 245)),
@@ -18,6 +25,36 @@ class CaptureDraftRecordConsistencyJvmTest {
         assertThrows(IllegalArgumentException::class.java) {
             draft.completedRecord(calibration.copy(markerId = "manual-marker"), analysis, annotation)
         }
+    }
+
+    @Test fun consumerGalleryAndCameraWithoutLiveGateCannotAcquireMeasurements() {
+        val gated = draft.copy(banlanOrigin = "CAMERA_LIVE", editorState = "v2||||MTA=|-|0|0|0|bGVzaW9u||-|1")
+        for (ineligible in listOf(draft, gated.copy(deviceModel = "相册导入 · phone"), gated.copy(referenceOnly = true))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ineligible.banlanRecord(calibration, analysis, annotation, "室内")
+            }
+        }
+        val appearance = draft.banlanRecord(null, null, null, "室内").toDomain()
+        assertTrue(appearance.referenceOnly == true)
+        assertNull(appearance.analysis?.areaMm2)
+        assertNull(appearance.analysis?.colorDifference)
+        assertEquals(SyncStatus.LOCAL_ONLY, appearance.syncStatus)
+        assertEquals("APPEARANCE_ONLY", JsonParser.parseString(appearance.metadataJson).asJsonObject["banlanCaptureType"].asString)
+
+        assertNull(gated.banlanRecord(calibration, analysis.copy(colorDifference = null), annotation, null).toDomain().analysis?.colorDifference)
+        assertThrows(IllegalArgumentException::class.java) {
+            gated.copy(banlanOrigin = "DEBUG_INJECTED").banlanRecord(calibration, analysis, annotation, null)
+        }
+        val measured = gated.banlanRecord(calibration, analysis, annotation, "室内", resumed = true).toDomain()
+        assertEquals("CAMERA_LIVE", measured.source)
+        assertEquals("RESUMED_DRAFT", JsonParser.parseString(measured.metadataJson).asJsonObject["banlanWorkflow"].asString)
+        val meta = JsonParser.parseString(measured.metadataJson).asJsonObject
+        assertEquals("MEASURED", meta["banlanCaptureType"].asString)
+        assertEquals("banlan-patch-v1", meta["calibrationVersion"].asString)
+        assertEquals("室内", meta["banlanTag"].asString)
+        assertTrue(meta.getAsJsonObject("liveQc")["captureParametersLocked"].asBoolean)
+        assertEquals(SyncStatus.LOCAL_ONLY, measured.syncStatus)
+        assertTrue(measured.isStandardClinicCapture())
     }
 
     /** 验证草稿完成后保留身份、照片、时间及分析快照。 */
@@ -75,7 +112,7 @@ class CaptureDraftRecordConsistencyJvmTest {
 
     @Test fun onlyMarkerGatedDoctorCaptureWithVerifiedStickerIsStandard() {
         val verified = calibration
-        val gated = draft.copy(editorState = "v2||||MTA=|-|0|0|0|bGVzaW9u||-|1")
+        val gated = draft.copy(banlanOrigin = "CAMERA_LIVE", editorState = "v2||||MTA=|-|0|0|0|bGVzaW9u||-|1")
         fun kind(record: CaptureEntity) =
             JsonParser.parseString(record.metadataJson).asJsonObject["clinicCaptureKind"]?.asString
         assertEquals("STANDARD", kind(gated.completedRecord(verified, analysis, annotation)))

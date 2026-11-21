@@ -37,17 +37,6 @@ interface OfflineSessionStore {
     suspend fun save(session: AuthSession?)
 }
 
-/** 后端 HTTPS 适配器需要实现的协议，当前没有网络请求或虚构服务器。 */
-interface AuthenticationApi {
-    /** 向认证服务提交登录请求，取得资料与双令牌。 */
-    suspend fun login(request: LoginRequest): AuthenticationResponse
-    /** 用刷新令牌换取新的认证响应。 */
-    suspend fun refresh(refreshToken: String): AuthenticationResponse
-    /** 使用访问与刷新令牌通知服务端结束会话。 */
-    suspend fun logout(accessToken: String, refreshToken: String)
-    /** 用访问令牌读取当前账号的服务端资料。 */
-    suspend fun me(accessToken: String): AccountProfile
-}
 class AuthenticationResponse(val profile: AccountProfile, val accessToken: String,
     val refreshToken: String, val expiresAt: Long) {
     /** 生成隐藏账号秘密或令牌的诊断文本。 */

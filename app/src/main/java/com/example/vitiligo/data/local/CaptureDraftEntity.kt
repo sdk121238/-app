@@ -14,4 +14,6 @@ data class CaptureDraftEntity(
     val editorState: String? = null,
     val referenceOnly: Boolean = false,
     val qualityNote: String? = null,
+    val banlanOrigin: String? = null,
+    val replacesCaptureId: String? = null,
 )

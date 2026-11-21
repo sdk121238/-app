@@ -51,15 +51,15 @@ import kotlin.math.roundToInt
 
 /** 只有点击按钮才读取照片；记录更换或离开组合时自动取消，避免旧结果覆盖新记录。 */
 @Composable
-fun HistoricalAlignmentPanel(newer: CaptureRecord, older: CaptureRecord) {
+fun HistoricalAlignmentPanel(newer: CaptureRecord, older: CaptureRecord, consumer: Boolean = false) {
     key(newer.id, newer.imagePath, newer.version, older.id, older.imagePath, older.version) {
-        AlignmentContent(newer, older)
+        AlignmentContent(newer, older, consumer)
     }
 }
 
 /** 按用户请求读取并配准两张照片，展示匹配结果与可调透明度叠图。 */
 @Composable
-private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
+private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord, consumer: Boolean) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
     val previewHeight = LocalConfiguration.current.screenHeightDp.dp * 0.5f
     val photoAspect by produceState(4f / 3f, newer.imagePath, older.imagePath) {
@@ -113,6 +113,7 @@ private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
 
     OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!consumer) {
             Text("原图滑块对比", style = MaterialTheme.typography.titleLarge)
             Text("左侧较早 · 右侧较晚 · 原图未配准", style = MaterialTheme.typography.bodySmall)
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -131,8 +132,9 @@ private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
                 }
             }
             Slider(split, { split = it }, modifier = Modifier.semantics { contentDescription = "原图对比滑块" })
-            Text("所选两次 · 平面配准", style = MaterialTheme.typography.titleMedium)
-            Text("以较晚照片为参考，通过图像特征匹配生成叠加。", style = MaterialTheme.typography.bodySmall)
+            }
+            Text(if (consumer) "对准两张照片" else "所选两次 · 平面配准", style = MaterialTheme.typography.titleMedium)
+            Text(if (consumer) "试着将较早照片对准最近一张，再叠起来看看。" else "以较晚照片为参考，通过图像特征匹配生成叠加。", style = MaterialTheme.typography.bodySmall)
             Button(enabled = app.openCvReady && !busy, onClick = {
                 // 点击即禁用按钮，避免同一帧重复提交。
                 busy = true
@@ -141,26 +143,26 @@ private fun AlignmentContent(newer: CaptureRecord, older: CaptureRecord) {
                 error = null
                 alpha = 0.5f
                 request++
-            }) { Text(if (busy) "正在读取并配准…" else "运行历史配准") }
-            if (!app.openCvReady) Text("当前无法运行配准，可使用原图滑块对比。", style = MaterialTheme.typography.bodySmall)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }) { Text(if (consumer) { if (busy) "正在对准…" else "对准照片" } else if (busy) "正在读取并配准…" else "运行历史配准") }
+            if (!app.openCvReady) Text(if (consumer) "暂时无法对准，可以继续拖动滑块查看照片。" else "当前无法运行配准，可使用原图滑块对比。" , style = MaterialTheme.typography.bodySmall)
+            error?.let { Text(if (consumer) "照片暂时读不到，可以稍后再试。" else it, color = MaterialTheme.colorScheme.error) }
             result?.let { registration ->
-                Text(registration.message, color = if (registration.success) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-                Text("比率检验匹配 ${registration.matches} 对 · RANSAC 内点 ${registration.inliers} 对", style = MaterialTheme.typography.bodySmall)
+                Text(if (consumer) { if (registration.success) "两张照片已对准，可调整叠加透明度。" else "这两张暂时对不齐，可以继续查看原图。" } else registration.message, color = if (registration.success) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                if (!consumer) Text("比率检验匹配 ${registration.matches} 对 · RANSAC 内点 ${registration.inliers} 对", style = MaterialTheme.typography.bodySmall)
                 val base = reference
                 val overlay = registration.aligned
                 if (base != null && overlay != null) {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Box(Modifier.heightIn(max = previewHeight).aspectRatio(base.width.toFloat() / base.height)) {
                             Image(base.asImageBitmap(), "较晚照片参考图", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
-                            Image(overlay.asImageBitmap(), "配准后的较早照片", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds, alpha = alpha)
+                            Image(overlay.asImageBitmap(), if (consumer) "对准后的较早照片" else "配准后的较早照片", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds, alpha = alpha)
                         }
                     }
                     Text("较早照片叠加不透明度 ${(alpha * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
                     Slider(value = alpha, onValueChange = { alpha = it }, valueRange = 0f..1f)
                 }
             }
-            Text("配准叠图仅供观察构图。皮肤曲面、姿态和光照可能造成偏差。透明区域表示较早照片未覆盖。",
+            Text(if (consumer) "叠图帮助回看外观。姿势、曲面和光线会影响对齐效果，空白表示照片未覆盖的范围。" else "配准叠图仅供观察构图。皮肤曲面、姿态和光照可能造成偏差。透明区域表示较早照片未覆盖。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

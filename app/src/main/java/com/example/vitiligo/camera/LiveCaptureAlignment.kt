@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -31,8 +32,18 @@ internal const val REFERENCE_PHOTO_MAX_ALPHA = 0.60f
 internal const val MANUAL_REFERENCE_ALIGNMENT_HINT = "请目视比对历史照片或轮廓，调整当前构图。系统不会自动对齐。"
 
 internal data class ReferencePreview(val bitmap: Bitmap, val outline: List<ImagePoint>) {
-    fun centerCrop(viewport: IntSize): ReferenceCrop? =
-        referenceCrop(IntSize(bitmap.width, bitmap.height), viewport, outline)
+    fun centerCrop(viewport: IntSize, withFramingGuide: Boolean = false): ReferenceCrop? =
+        referenceCrop(IntSize(bitmap.width, bitmap.height), viewport, guidePoints(withFramingGuide))
+
+    /** 无标注的外观照只参考原画面中央构图，避免把参考框当成真实轮廓。 */
+    fun guidePoints(withFramingGuide: Boolean): List<ImagePoint> {
+        if (outline.isNotEmpty() || !withFramingGuide) return outline
+        val left = bitmap.width * 0.22f
+        val right = bitmap.width * 0.78f
+        val top = bitmap.height * 0.22f
+        val bottom = bitmap.height * 0.78f
+        return listOf(ImagePoint(left, top), ImagePoint(right, top), ImagePoint(right, bottom), ImagePoint(left, bottom))
+    }
 }
 
 internal data class ReferenceCrop(val origin: IntOffset, val destination: IntSize) {
@@ -75,11 +86,12 @@ internal fun ReferenceGhost(
     alpha: Float,
     manuallyAligned: Boolean,
     modifier: Modifier = Modifier,
+    dashedGuide: Boolean = false,
 ) {
     val photoAlpha = alpha.coerceIn(0f, REFERENCE_PHOTO_MAX_ALPHA)
     val showPhoto = photoAlpha > 0f
-    val outline = remember(ghost, crop) {
-        ghost.outline.takeIf { it.isNotEmpty() }?.let { points ->
+    val outline = remember(ghost, crop, dashedGuide) {
+        ghost.guidePoints(dashedGuide).takeIf { it.isNotEmpty() }?.let { points ->
             Path().apply {
                 points.forEachIndexed { index, point ->
                     val mapped = crop.map(point, ghost.bitmap)
@@ -94,6 +106,8 @@ internal fun ReferenceGhost(
     val image = remember(ghost.bitmap) { ghost.bitmap.asImageBitmap() }
     Canvas(modifier.fillMaxSize().clipToBounds().semantics {
         contentDescription = when {
+            dashedGuide && ghost.outline.isNotEmpty() -> "上次的虚线轮廓"
+            dashedGuide -> "上次照片的虚线参考框"
             showPhoto && outline != null -> "历史照片与轮廓，供目视对齐"
             showPhoto -> "历史照片，供目视对齐"
             else -> "历史轮廓，供目视对齐"
@@ -102,8 +116,9 @@ internal fun ReferenceGhost(
     }) {
         if (showPhoto) drawImage(image, dstOffset = crop.origin, dstSize = crop.destination, alpha = photoAlpha)
         if (outline != null) {
-            drawPath(outline, Color.Black, style = Stroke(5.dp.toPx(), join = StrokeJoin.Round))
-            drawPath(outline, Color.White, style = Stroke(2.5.dp.toPx(), join = StrokeJoin.Round))
+            val dash = if (dashedGuide) PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 6.dp.toPx())) else null
+            drawPath(outline, Color.Black, style = Stroke(5.dp.toPx(), join = StrokeJoin.Round, pathEffect = dash))
+            drawPath(outline, Color.White, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round, pathEffect = dash))
         }
     }
 }
@@ -135,7 +150,7 @@ internal fun loadReferencePreview(path: String, annotation: LesionAnnotation?): 
     }
 }
 
-private fun referenceOrientationMatrix(path: String): Matrix {
+internal fun referenceOrientationMatrix(path: String): Matrix {
     val orientation = runCatching {
         ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)

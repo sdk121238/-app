@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -23,7 +24,7 @@ import kotlin.math.ceil
 
 /** 缩略图沿用照片与标注的同一 EXIF 变换，按原框选范围加少量边缘裁切。 */
 @Composable
-internal fun BanlanRecordThumbnail(record: CaptureRecord, modifier: Modifier) {
+internal fun BanlanRecordThumbnail(record: CaptureRecord, modifier: Modifier, shape: Shape = MaterialTheme.shapes.medium) {
     var attempt by remember(record.id, record.imagePath) { mutableIntStateOf(0) }
     val result by produceState<Pair<Boolean, Bitmap?>>(false to null, record.id, record.imagePath, record.annotation, attempt) {
         value = false to null
@@ -46,7 +47,7 @@ internal fun BanlanRecordThumbnail(record: CaptureRecord, modifier: Modifier) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (result.first && result.second == null) attempt++
     }
-    Surface(modifier, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+    Surface(modifier, shape = shape, color = MaterialTheme.colorScheme.surfaceVariant) {
         Box(contentAlignment = Alignment.Center) {
             val photo = result.second
             if (photo != null) Image(photo.asImageBitmap(), "框选范围", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

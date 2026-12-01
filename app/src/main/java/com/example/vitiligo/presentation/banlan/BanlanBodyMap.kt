@@ -69,7 +69,7 @@ private fun BanlanBodyFigure(back: Boolean, selectedSite: String, onSelect: (Str
                 val point = Offset(x * unit, y * unit)
                 val dimensions = Size(width * unit, height * unit)
                 val corners = CornerRadius(radius * unit)
-                drawRoundRect(if (selectedSite == site) BanlanViolet.copy(alpha = 0.28f) else fill, point, dimensions, corners)
+                drawRoundRect(if (selectedSite == site) BanlanPlum.copy(alpha = 0.28f) else fill, point, dimensions, corners)
                 drawRoundRect(line, point, dimensions, corners, style = Stroke(1.3f * unit))
             }
             part(head, 96f, 8f, 48f, 50f, 22f)

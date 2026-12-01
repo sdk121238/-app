@@ -323,7 +323,7 @@ class BanlanM1DeviceTest {
         check(workspace.directory.isDirectory || workspace.directory.mkdirs())
         // 合成图只在内存中调用实际标记检测和分割，不伪造相机质检或写入用户图库。
         assertTrue(app.openCvReady)
-        val reportLines = mutableListOf("shape,expected_mm2,box_a_mm2,box_b_mm2,repeat_range_mm2,clipped")
+        val reportLines = mutableListOf("shape,expected_mm2,box_a_mm2,box_b_mm2,auto_box_mm2,repeat_range_mm2,clipped")
         for (irregular in listOf(false, true)) {
             val fixture = writeStickerPhoto(workspace.directory, "validation-$irregular.png", irregular = irregular)
             val image = requireNotNull(android.graphics.BitmapFactory.decodeFile(fixture.path))
@@ -343,15 +343,17 @@ class BanlanM1DeviceTest {
                 }
                 val repeated = List(3) { measured(fullA) }
                 val alternate = measured(fullB)
+                val automatic = measured(checkNotNull(com.example.vitiligo.camera.suggestBanlanRoi(image, verified, app.algorithms)))
                 val expected = if (irregular) 17293.5 / 16 else kotlin.math.PI * 96.5 * 73.5 / 16.0
                 val range = repeated.max() - repeated.min()
                 assertTrue(kotlin.math.abs(repeated.first() - expected) / expected < 0.10)
                 assertTrue(kotlin.math.abs(alternate - expected) / expected < 0.10)
+                assertTrue("auto=$automatic expected=$expected", kotlin.math.abs(automatic - expected) / expected < 0.10)
                 assertTrue(kotlin.math.abs(alternate - repeated.first()) / expected < 0.05)
                 assertTrue(range / repeated.average() < 0.02)
                 assertFalse(com.example.vitiligo.camera.measureBanlanRoi(image, partial, null, verified, app.algorithms)
                     is com.example.vitiligo.camera.BanlanMeasurement.Valid)
-                val row = "${if (irregular) "polygon" else "ellipse"},$expected,${repeated.first()},$alternate,$range,rejected"
+                val row = "${if (irregular) "polygon" else "ellipse"},$expected,${repeated.first()},$alternate,$automatic,$range,rejected"
                 reportLines.add(row)
                 android.util.Log.i("BanlanValidation", row)
             } finally {

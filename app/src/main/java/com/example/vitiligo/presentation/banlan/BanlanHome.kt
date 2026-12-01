@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Brush
@@ -36,6 +37,8 @@ import com.example.vitiligo.presentation.components.AppGlyph
 import com.example.vitiligo.presentation.components.Glyph
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 
 @Composable
@@ -64,20 +67,29 @@ internal fun BanlanHome(
     val state = remember(spots, recordsBySpot, reminderDueDates, activeReminderIds, today, zone) {
         spots?.let { resolveBanlanHome(it, recordsBySpot, reminderDueDates, activeReminderIds, today, zone) }
     }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFF0E9FF), Color(0xFFFBF8FF)))), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BanlanMark()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        BanlanBrand(Modifier.weight(1f))
+                        IconButton(onClick = onReminderSettings) {
+                            AppGlyph(Glyph.BELL, Modifier.semantics { contentDescription = "提醒设置" })
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text(
-                        "斑斓", Modifier.weight(1f).padding(start = 8.dp).semantics { heading() },
-                        style = MaterialTheme.typography.headlineMedium,
+                        "皮肤手账", Modifier.padding(top = 12.dp).semantics { heading() },
+                        style = MaterialTheme.typography.displaySmall,
                     )
-                    TextButton(onClick = onReminderSettings) { Text("提醒设置") }
+                    Text(
+                        today.format(DateTimeFormatter.ofPattern("M 月 d 日 · EEEE", Locale.SIMPLIFIED_CHINESE)),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             }
             if (state == null) {
@@ -85,9 +97,13 @@ internal fun BanlanHome(
                 return@LazyColumn
             }
             item {
+                val featured = state.highlight as? BanlanHomeHighlight.FeaturedSpot
+                val spot = featured?.spot ?: state.quickSpots.firstOrNull()
                 BanlanHomeGreeting(
-                    state.highlight, onPick, onOpenFootprints, reminderDueDates,
-                    today.plusDays(followUpDays), onSpotReminder, onSpotCapture,
+                    highlight = state.highlight, spot = spot,
+                    record = if (featured != null) featured.record else spot?.let { recordsBySpot[it.id]?.firstOrNull() },
+                    onPick = onPick, onFootprints = onOpenFootprints, dueDates = reminderDueDates,
+                    suggestedDate = today.plusDays(followUpDays), onSpotReminder = onSpotReminder, onSpotCapture = onSpotCapture,
                     needsFirstMeasurement = recordsBySpot.isNotEmpty() &&
                         recordsBySpot.values.none { history -> history.any { it.isBanlanMeasured() } },
                 )
@@ -96,7 +112,7 @@ internal fun BanlanHome(
                 BanlanHomeHighlight.Empty -> item {
                     OutlinedButton(
                         onClick = onCreateSpot,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).heightIn(min = 48.dp),
                     ) { Text("新建第一个小斑点") }
                 }
                 is BanlanHomeHighlight.FeaturedSpot -> Unit
@@ -106,14 +122,14 @@ internal fun BanlanHome(
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("小斑点速览", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         BanlanSecondaryLink("全部", onAllSpots)
                     }
                     if (state.quickSpots.isNotEmpty()) {
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            contentPadding = PaddingValues(horizontal = 22.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(state.quickSpots, key = { it.id }) { spot ->
@@ -125,7 +141,7 @@ internal fun BanlanHome(
                                     onCapture = { onSpotCapture(spot.id) },
                                     onRename = { onSpotRename(spot.id) },
                                     onPause = { onPauseReminder(spot.id) },
-                                    modifier = Modifier.width(156.dp),
+                                    modifier = Modifier.width(166.dp),
                                     compactSummary = true,
                                 )
                             }
@@ -159,13 +175,12 @@ private fun BanlanSecondaryLink(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 private fun BanlanHomeGreeting(
-    highlight: BanlanHomeHighlight, onPick: () -> Unit, onFootprints: (String) -> Unit,
+    highlight: BanlanHomeHighlight, spot: Lesion?, record: CaptureRecord?,
+    onPick: () -> Unit, onFootprints: (String) -> Unit,
     dueDates: Map<String, LocalDate>, suggestedDate: LocalDate, onSpotReminder: (String) -> Unit, onSpotCapture: (String) -> Unit,
     needsFirstMeasurement: Boolean,
 ) {
-    val featured = highlight as? BanlanHomeHighlight.FeaturedSpot
     val greeting = when (highlight) {
         BanlanHomeHighlight.Empty -> "先选一块皮肤开始吧"
         is BanlanHomeHighlight.First -> banlanFirstGreeting(highlight.record)
@@ -176,28 +191,41 @@ private fun BanlanHomeGreeting(
         is BanlanHomeHighlight.Regular -> if (needsFirstMeasurement) BANLAN_FIRST_MEASUREMENT_HINT
             else "今天想看看哪一块？"
     }
-    Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.primaryContainer,
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(greeting, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            BanlanButton(if (featured?.record != null) "再拍一张" else "拍一拍") {
-                if (featured != null) onSpotCapture(featured.spot.id) else onPick()
-            }
-            if (featured != null) {
-                val planned = dueDates[featured.spot.id]
-                val next = planned ?: suggestedDate
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    BanlanSecondaryLink("下次回访 ${next.monthValue} 月 ${next.dayOfMonth} 日") {
-                        onSpotReminder(featured.spot.id)
-                    }
-                    if (featured.record != null) BanlanSecondaryLink("查看足迹") { onFootprints(featured.spot.id) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (record != null && spot != null) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1.75f).clip(MaterialTheme.shapes.large)
+                .clickable(role = Role.Button) { onFootprints(spot.id) }) {
+                BanlanRecordThumbnail(record, Modifier.matchParentSize())
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0.25f to Color.Transparent, 1f to Color(0xEE26171D),
+                )))
+                Column(Modifier.align(Alignment.BottomStart).padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(spot.note.ifBlank { spot.bodySite }, color = Color.White, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
+                    Text("${banlanDate(record.capturedAt)} · ${if (record.isBanlanMeasured()) "已测量" else "只记下样子"}",
+                        color = Color.White, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            if (highlight == BanlanHomeHighlight.Empty) BanlanEmptyArt()
         }
+        Text(greeting, style = MaterialTheme.typography.titleMedium)
+        val capture = { if (spot != null) onSpotCapture(spot.id) else onPick() }
+        if (highlight is BanlanHomeHighlight.Today && highlight.record.isBanlanMeasured()) {
+            OutlinedButton(onClick = capture, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("拍下一张") }
+        } else {
+            BanlanButton(if (record != null) "拍下一张" else "拍一拍", capture)
+        }
+        if (spot != null) {
+            val next = dueDates[spot.id] ?: suggestedDate
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onSpotReminder(spot.id) },
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("下次回访", style = MaterialTheme.typography.titleSmall)
+                Text("${next.monthValue} 月 ${next.dayOfMonth} 日 ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (record != null) BanlanSecondaryLink("查看足迹") { onFootprints(spot.id) }
+        }
+        if (highlight == BanlanHomeHighlight.Empty) BanlanEmptyArt()
     }
 }
 
@@ -324,10 +352,10 @@ internal fun BanlanManageableSpotCard(
 private fun BanlanEmptyArt() {
     Canvas(Modifier.fillMaxWidth().height(84.dp)) {
         val center = Offset(size.width / 2, size.height / 2)
-        drawCircle(BanlanYellow.copy(alpha = 0.3f), 30.dp.toPx(), center)
+        drawCircle(BanlanGold.copy(alpha = 0.3f), 30.dp.toPx(), center)
         drawCircle(BanlanOrange, 8.dp.toPx(), center + Offset(-30.dp.toPx(), -10.dp.toPx()))
         drawCircle(BanlanMint, 12.dp.toPx(), center + Offset(30.dp.toPx(), 10.dp.toPx()))
-        drawCircle(BanlanViolet, 5.dp.toPx(), center)
+        drawCircle(BanlanPlum, 5.dp.toPx(), center)
     }
 }
 

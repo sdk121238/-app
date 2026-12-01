@@ -6,9 +6,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import com.example.vitiligo.presentation.components.AppGlyph
 import com.example.vitiligo.presentation.components.Glyph
 import androidx.compose.material3.*
@@ -69,7 +71,14 @@ internal fun BanlanAccountPage(
         }
     }
     val title = when (page) { "me" -> "我的"; "profile" -> "个人资料"; "patch" -> "我的小贴"; "login" -> "登录以同步"; else -> "隐私与数据" }
-    BanlanPage(title, onBack = if (busy || page == "me") null else onBack) {
+    BanlanPage(title, onBack = if (busy || page == "me") null else onBack, masthead = if (page == "me") {
+        {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BanlanBrand()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+    } else null) {
         when (page) {
             "profile" -> {
                 item { OutlinedTextField(nickname, { nickname = it.take(32) }, label = { Text("昵称") }, modifier = Modifier.fillMaxWidth()) }
@@ -88,44 +97,64 @@ internal fun BanlanAccountPage(
             else -> {
                 if (page == "me") {
                     item {
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                            Row(Modifier.fillMaxWidth().clickable { onPage("profile") }.padding(20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                BanlanMark()
-                                Column {
-                                    Text(prefs.getString("nickname", "我的斑斓").orEmpty(), style = MaterialTheme.typography.titleLarge)
+                        val name = prefs.getString("nickname", "我的斑斓").orEmpty().ifBlank { "我的斑斓" }
+                        Surface(color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shape = MaterialTheme.shapes.large) {
+                            Row(Modifier.fillMaxWidth().clickable { onPage("profile") }.padding(horizontal = 18.dp, vertical = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Surface(Modifier.size(46.dp), shape = CircleShape, color = BanlanGold, contentColor = BanlanPlum) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(name.substring(0, name.offsetByCodePoints(0, 1)), style = MaterialTheme.typography.headlineSmall)
+                                    }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(name, style = MaterialTheme.typography.titleLarge)
                                     Text("未登录 · 本机模式")
                                     Text("记录只保存在这台手机上，换手机后不会自动恢复。", style = MaterialTheme.typography.bodySmall)
-                                    TextButton(onClick = { onPage("login") }) { Text("登录以同步") }
+                                    TextButton(onClick = { onPage("login") }, contentPadding = PaddingValues(0.dp),
+                                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)) {
+                                        Text("登录以同步")
+                                    }
                                 }
                             }
                         }
                     }
-                    item { Text("小贴与提醒", style = MaterialTheme.typography.titleMedium) }
-                    item { BanlanSettingsRow("我的小贴", Glyph.TARGET) { onPage("patch") } }
-                    item { BanlanSettingsRow("提醒设置", Glyph.SETTINGS, onClick = onReminder) }
-                    item { Text("隐私与数据", style = MaterialTheme.typography.titleMedium) }
-                    item { BanlanSettingsRow("查看隐私详情", Glyph.DOCUMENT) { onPage("privacy") } }
+                    item {
+                        Column {
+                            BanlanSettingsHeading("拍摄与回访")
+                            BanlanSettingsRow("我的小贴", Glyph.TARGET) { onPage("patch") }
+                            BanlanSettingsRow("提醒设置", Glyph.BELL, onClick = onReminder)
+                            BanlanSettingsRow("拍照教程", Glyph.CAMERA, onClick = onTutorial)
+                        }
+                    }
                 } else {
                     item { Text("本机模式", style = MaterialTheme.typography.titleLarge) }
                     item { Text("照片、框选范围、测量结果与备注保存在这台手机。换手机后不会自动恢复，卸载会移除本机数据。") }
                 }
                 item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("数据用途授权", style = MaterialTheme.typography.titleMedium)
-                            Text("用于改进算法 · 可随时撤回", style = MaterialTheme.typography.bodySmall)
-                            Text(if (consent) "现在：开启" else "现在：关闭", style = MaterialTheme.typography.bodySmall)
+                    Column {
+                        if (page == "me") {
+                            BanlanSettingsHeading("隐私与数据")
+                            BanlanSettingsRow("查看隐私详情", Glyph.DOCUMENT) { onPage("privacy") }
                         }
-                        Switch(checked = consent, enabled = !busy, modifier = Modifier.semantics { contentDescription = "数据用途授权开关" }, onCheckedChange = { value ->
-                            if (value) pendingConsent = true else saveConsent(false)
-                        })
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("数据用途授权", style = MaterialTheme.typography.titleMedium)
+                                Text("用于改进算法 · 可随时撤回", style = MaterialTheme.typography.bodySmall)
+                                Text(if (consent) "现在：开启" else "现在：关闭", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(checked = consent, enabled = !busy, modifier = Modifier.semantics { contentDescription = "数据用途授权开关" }, onCheckedChange = { value ->
+                                if (value) pendingConsent = true else saveConsent(false)
+                            })
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (consent) {
+                            Text("已记录授权选择。当前版本仍只在本机处理，后续联网使用前会再次说明范围。",
+                                Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+                        }
+                        BanlanSettingsRow("导出本机记录与照片", Glyph.DOCUMENT, enabled = !busy) { exporter.launch("斑斓记录-${java.time.LocalDate.now()}.zip") }
                     }
                 }
-                if (consent) {
-                    item { Text("已记录授权选择。当前版本仍只在本机处理，后续联网使用前会再次说明范围。", style = MaterialTheme.typography.bodySmall) }
-                }
-                item { BanlanSettingsRow("导出本机记录与照片", Glyph.DOCUMENT, enabled = !busy) { exporter.launch("斑斓记录-${java.time.LocalDate.now()}.zip") } }
                 item {
                     Column {
                         TextButton(onClick = { exportDetailsExpanded = !exportDetailsExpanded }) {
@@ -141,9 +170,12 @@ internal fun BanlanAccountPage(
                     }
                 }
                 if (page == "me") {
-                    item { Text("使用帮助", style = MaterialTheme.typography.titleMedium) }
-                    item { BanlanSettingsRow("拍照教程", Glyph.CAMERA, onClick = onTutorial) }
-                    item { BanlanSettingsRow("关于与声明", Glyph.DOCUMENT, onClick = onAbout) }
+                    item {
+                        Column {
+                            BanlanSettingsHeading("使用帮助")
+                            BanlanSettingsRow("关于与声明", Glyph.DOCUMENT, onClick = onAbout)
+                        }
+                    }
                 }
                 item { TextButton(enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error), onClick = {
                     scope.launch {
@@ -191,10 +223,21 @@ internal fun BanlanAccountPage(
 /** 设置项使用统一列表行。 */
 @Composable
 private fun BanlanSettingsRow(label: String, glyph: Glyph, enabled: Boolean = true, onClick: () -> Unit) {
-    ListItem(headlineContent = { Text(label) }, leadingContent = { AppGlyph(glyph) },
-        trailingContent = { Text("›") },
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick))
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = enabled, onClick = onClick)
+        .padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppGlyph(glyph, Modifier.size(20.dp))
+        Text(label, Modifier.weight(1f))
+        Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/** 用细线划分设置分组，使相邻操作保持在同一列表里。 */
+@Composable
+private fun BanlanSettingsHeading(label: String) {
+    Text(label, Modifier.padding(bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 /** 生成面向用户的本机档案副本，记录原照片另行保存在应用内。 */

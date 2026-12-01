@@ -25,7 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.vitiligo.domain.model.SyncStatus
 
-enum class Glyph { HOME, PATIENT, CAMERA, TASKS, TARGET, BACK, PLUS, CHART, CHECK, USB, SYNC, ACCOUNT, DOCUMENT, SETTINGS }
+enum class Glyph { HOME, PATIENT, CAMERA, TASKS, TARGET, BACK, PLUS, CHART, CHECK, USB, SYNC, ACCOUNT, DOCUMENT, SETTINGS, BELL }
 
 /** 统一使用 24×24 的逻辑坐标，随 Modifier 大小缩放，在不同密度屏幕上仍保持锐利。 */
 @Composable
@@ -41,6 +41,17 @@ fun AppGlyph(kind: Glyph, modifier: Modifier = Modifier, tint: Color = MaterialT
         /** 按画布缩放绘制圆角矩形轮廓，用于组合不同图标。 */
         fun box(x: Float, y: Float, w: Float, h: Float) = drawRoundRect(tint, p(x, y), Size(w * sx, h * sy), CornerRadius(2 * sx), style = Stroke(line))
         when (kind) {
+            Glyph.BELL -> {
+                val bell = Path().apply {
+                    moveTo(5 * sx, 17 * sy)
+                    cubicTo(7 * sx, 15 * sy, 7 * sx, 13 * sy, 7 * sx, 9 * sy)
+                    cubicTo(7 * sx, 2 * sy, 17 * sx, 2 * sy, 17 * sx, 9 * sy)
+                    cubicTo(17 * sx, 13 * sy, 17 * sx, 15 * sy, 19 * sx, 17 * sy)
+                    close()
+                }
+                drawPath(bell, tint, style = Stroke(line))
+                drawArc(tint, 0f, 180f, false, p(10f, 18.5f), Size(4 * sx, 2.5f * sy), style = Stroke(line))
+            }
             Glyph.SETTINGS -> {
                 drawCircle(tint, 3f * sx, p(12f, 12f), style = Stroke(line))
                 val gear = Path().apply {

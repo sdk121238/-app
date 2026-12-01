@@ -14,14 +14,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -51,6 +53,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -237,31 +240,46 @@ internal fun BanlanFootprintWall(
     onCapture: () -> Unit,
     onOpen: (String) -> Unit,
     onCompare: () -> Unit,
+    onExport: () -> Unit,
+    exportEnabled: Boolean,
 ) {
     val history = rememberSpotHistory(spot, records)
     var filter by rememberSaveable(spot?.id) { mutableStateOf(BanlanPhotoFilter.ALL) }
     val zone = java.time.ZoneId.systemDefault()
     val days = remember(history, filter, zone) { banlanFootprintDays(history.orEmpty(), filter, zone) }
-    BanlanPage("足迹", onBack = onBack) {
+    val measuredCount = history.orEmpty().count { it.isBanlanMeasured() }
+    BanlanPage("足迹", subtitle = spot?.let { "${it.note.ifBlank { it.bodySite }} · ${it.bodySite}" }, masthead = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                AppGlyph(Glyph.BACK, Modifier.semantics { contentDescription = "返回" })
+            }
+            TextButton(onClick = onExport, enabled = exportEnabled && !history.isNullOrEmpty()) { Text("导出手账") }
+        }
+    }) {
         if (spot != null) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${spot.note} · ${spot.bodySite}", style = MaterialTheme.typography.titleMedium)
-                    Text("${history.orEmpty().size} 张照片 · ${history.orEmpty().count { it.isBanlanMeasured() }} 张已测量", style = MaterialTheme.typography.bodySmall)
-                }
+                Text("${history.orEmpty().size} 张照片 · $measuredCount 张已测量", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            item { BanlanButton("拍一拍", onCapture) }
+            if (filter == BanlanPhotoFilter.ALL) history?.firstOrNull()?.let { latest ->
+                item(key = "featured-${latest.id}") { BanlanFootprintFeature(latest) { onOpen(latest.id) } }
+            }
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("按日期收好每一张", style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = onCompare, enabled = history.orEmpty().count { it.isBanlanMeasured() } >= 2) { Text("对一对照片") }
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onCompare, enabled = measuredCount >= 2, modifier = Modifier.weight(1f),
+                        shape = MaterialTheme.shapes.medium) { Text("对一对照片") }
+                    TextButton(onClick = onCapture) { Text("拍一拍") }
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BanlanPhotoFilter.entries.forEach { option ->
-                        FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option.label) })
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("拍摄记录", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BanlanPhotoFilter.entries.forEach { option ->
+                            FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option.label) })
+                        }
                     }
                 }
             }
@@ -277,48 +295,53 @@ internal fun BanlanFootprintWall(
                     Text("${day.date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日"))} · ${day.records.size} 张",
                         style = MaterialTheme.typography.titleSmall)
                 }
-                items(day.records.chunked(2), key = { it.first().id }) { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { record ->
-                            key(record.id) {
-                                BanlanFootprintTile(record, zone, wide = row.size == 1, modifier = Modifier.weight(1f)) { onOpen(record.id) }
-                            }
-                        }
-                    }
+                items(day.records, key = { it.id }) { record ->
+                    BanlanFootprintTile(record, zone) { onOpen(record.id) }
                 }
             }
         }
     }
 }
 
-/** 同日多张用双列，单张用紧凑横排，避免一半屏幕空白。 */
+/** 最近一张保留大图，测量值与外观记录用各自的状态说明。 */
 @Composable
-private fun BanlanFootprintTile(record: CaptureRecord, zone: java.time.ZoneId, wide: Boolean, modifier: Modifier, onOpen: () -> Unit) {
-    Card(onClick = onOpen, modifier = modifier.testTag("banlan-footprint-${record.id}")) {
-        val caption: @Composable () -> Unit = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(java.time.Instant.ofEpochMilli(record.capturedAt).atZone(zone)
-                    .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), style = MaterialTheme.typography.labelLarge)
-                Text(if (record.isBanlanMeasured()) "已测量" else "只记下样子", style = MaterialTheme.typography.labelMedium)
-                if (record.isBanlanMeasured()) record.analysis?.areaMm2?.let { Text("约 ${banlanArea(it)}", style = MaterialTheme.typography.bodySmall) }
-                record.banlanMetadata().stringValue("banlanTag")?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun BanlanFootprintFeature(record: CaptureRecord, onOpen: () -> Unit) {
+    Surface(onClick = onOpen, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary) {
+        Column {
+            BanlanRecordThumbnail(record, Modifier.fillMaxWidth().aspectRatio(1.9f), shape = RectangleShape)
+            val area = record.analysis?.areaMm2?.takeIf { record.isBanlanMeasured() }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (area != null) "平面大小" else "只记下样子", style = MaterialTheme.typography.titleSmall)
+                    Text(banlanDate(record.capturedAt), style = MaterialTheme.typography.bodySmall)
                 }
-            }
-        }
-        if (wide) {
-            Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                BanlanRecordThumbnail(record, Modifier.size(100.dp))
-                Column(Modifier.weight(1f)) { caption() }
-                Text("›", Modifier.padding(end = 6.dp))
-            }
-        } else {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BanlanRecordThumbnail(record, Modifier.fillMaxWidth().height(128.dp))
-                caption()
+                if (area != null) Text("约 ${banlanArea(area)}", style = MaterialTheme.typography.headlineMedium, color = BanlanGold)
             }
         }
     }
+}
+
+/** 历史照片按日期排列，状态与缩略图始终指向同一条记录。 */
+@Composable
+private fun BanlanFootprintTile(record: CaptureRecord, zone: java.time.ZoneId, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag("banlan-footprint-${record.id}").clickable(onClick = onOpen)
+        .padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        BanlanRecordThumbnail(record, Modifier.size(width = 68.dp, height = 54.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(java.time.Instant.ofEpochMilli(record.capturedAt).atZone(zone)
+                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), style = MaterialTheme.typography.labelLarge)
+            val area = record.analysis?.areaMm2?.takeIf { record.isBanlanMeasured() }
+            Text(if (area != null) "已测量 · 约 ${banlanArea(area)}" else "只记下样子",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            record.banlanMetadata().stringValue("banlanTag")?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text("›", Modifier.padding(end = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

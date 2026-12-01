@@ -201,17 +201,19 @@ internal fun LiveCaptureStatusRow(
             Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     decision.checks.forEach { check ->
-                        val (mark, background) = when (check.status.tone) {
-                            LiveStatusTone.Good -> "✓" to Color(0xFFE1F4EF)
-                            LiveStatusTone.Fail -> "×" to Color(0xFFFCE3E1)
-                            LiveStatusTone.Adjust, LiveStatusTone.Unavailable -> "○" to Color(0xFFFFF0D8)
+                        val (mark, tint) = when (check.status.tone) {
+                            LiveStatusTone.Good -> "✓" to Color(0xFFB8DCC6)
+                            LiveStatusTone.Fail -> "×" to Color(0xFFFFB8AF)
+                            LiveStatusTone.Adjust, LiveStatusTone.Unavailable -> "○" to Color(0xFFF1D2A2)
                         }
-                        Surface(modifier = Modifier.weight(1f), color = background, shape = MaterialTheme.shapes.small) {
+                        Surface(modifier = Modifier.weight(1f), color = Color(0xFF30202A), contentColor = tint,
+                            shape = MaterialTheme.shapes.small) {
                             Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
                                 Text("$mark ${check.name}", Modifier.height(titleLine), style = titleStyle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 // 状态文字换行时保留取景区尺寸，避免清除已经确认的对齐。
                                 Text(check.status.label, Modifier.height(statusLine * 3), style = statusStyle,
+                                    color = Color(0xFFF1E2E4),
                                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                         }

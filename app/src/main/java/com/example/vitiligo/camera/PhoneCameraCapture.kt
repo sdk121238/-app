@@ -27,10 +27,13 @@ import androidx.camera.view.PreviewView.ScaleType
 import androidx.camera.view.transform.CoordinateTransform
 import androidx.camera.view.transform.OutputTransform
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Observer
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,6 +62,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import com.example.vitiligo.VitiligoApplication
 import com.example.vitiligo.domain.model.LesionAnnotation
+import com.example.vitiligo.presentation.components.AppGlyph
+import com.example.vitiligo.presentation.components.Glyph
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -165,6 +171,7 @@ internal fun CameraCaptureScreen(
                 banlanMode = banlanMode,
                 captureDirectory = captureDirectory,
                 acceptsAppearanceOnly = onReferenceCaptured != null || (banlanMode && onGatedCaptured != null),
+                onGallery = onImportPhoto.takeIf { banlanMode },
             )
         }
     }
@@ -257,6 +264,7 @@ private fun CameraXCaptureScreen(
     banlanMode: Boolean,
     captureDirectory: File?,
     acceptsAppearanceOnly: Boolean,
+    onGallery: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val algorithms = (context.applicationContext as VitiligoApplication).algorithms
@@ -635,31 +643,26 @@ private fun CameraXCaptureScreen(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     if (!banlanMode) LiveCaptureStatusRow(decision, enabled = !savingPhoto,
                         onDetails = { showAdvancedQc = true }, modifier = Modifier.fillMaxWidth())
-                    if (banlanMode) BanlanShutterHint(decision, attemptFeedback = captureFeedback)
-                    Button(
-                        onClick = {
-                            if (decision.canAlign) {
-                                val alignedFrame = currentFrame()
-                                val current = quality(alignedFrame, aligned = false, busy = savingPhoto, ready = cameraStillReady())
-                                if (current.canAlign && alignedFrame != null) {
-                                    captureFeedback = null
-                                    alignment = ManualLiveAlignment(alignedFrame.markerCorners, alignedFrame.capturedAtElapsedMs)
-                                }
-                            } else takePhoto()
-                        },
-                        enabled = decision.canAlign || decision.canShoot,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) {
-                        val label = if (banlanMode) decision.banlanShutterLabel else decision.buttonLabel
-                        Text(label, maxLines = 1)
+                    val onShutter: () -> Unit = {
+                        if (decision.canAlign) {
+                            val alignedFrame = currentFrame()
+                            val current = quality(alignedFrame, aligned = false, busy = savingPhoto, ready = cameraStillReady())
+                            if (current.canAlign && alignedFrame != null) {
+                                captureFeedback = null
+                                alignment = ManualLiveAlignment(alignedFrame.markerCorners, alignedFrame.capturedAtElapsedMs)
+                            }
+                        } else takePhoto()
                     }
-                    if (banlanMode && acceptsAppearanceOnly) {
-                        TextButton(
-                            onClick = { showReferenceConfirmation = true },
-                            enabled = decision.canCaptureReference,
-                            modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp),
-                        ) { Text("只记录外观") }
-                    } else if (onReferenceCaptured != null) {
+                    if (banlanMode) {
+                        BanlanShutterHint(decision, attemptFeedback = captureFeedback)
+                        BanlanCameraActions(decision, onShutter,
+                            onAppearance = if (acceptsAppearanceOnly) ({ showReferenceConfirmation = true }) else null,
+                            onGallery = onGallery, galleryEnabled = !savingPhoto)
+                    } else {
+                        Button(onClick = onShutter, enabled = decision.canAlign || decision.canShoot,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(decision.buttonLabel, maxLines = 1) }
+                    }
+                    if (!banlanMode && onReferenceCaptured != null) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("参考照仅记录外观，不计算面积", Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -725,6 +728,43 @@ private fun CameraXCaptureScreen(
             },
             dismissButton = { TextButton(onClick = { showReferenceConfirmation = false }) { Text("继续调整") } },
         )
+    }
+}
+
+/** 圆形快门沿用原有门控，取景提示变动时三个操作的位置保持固定。 */
+@Composable
+private fun BanlanCameraActions(
+    decision: LiveCaptureQuality, onShutter: () -> Unit,
+    onAppearance: (() -> Unit)?, onGallery: (() -> Unit)?, galleryEnabled: Boolean,
+) {
+    val enabled = decision.canAlign || decision.canShoot
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (onAppearance != null) TextButton(onClick = onAppearance, enabled = decision.canCaptureReference,
+                modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text("只记录外观", textAlign = TextAlign.Center)
+            }
+        }
+        TextButton(onClick = onShutter, enabled = enabled, modifier = Modifier.weight(1.2f),
+            contentPadding = PaddingValues(vertical = 2.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val ring = if (enabled) scheme.primary else scheme.outline
+                Box(Modifier.size(54.dp).border(1.dp, ring, CircleShape).padding(4.dp)
+                    .background(if (enabled) scheme.primary else scheme.surfaceVariant, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    AppGlyph(if (decision.canAlign) Glyph.CHECK else Glyph.CAMERA, Modifier.size(22.dp),
+                        tint = if (enabled) scheme.onPrimary else scheme.onSurfaceVariant)
+                }
+                Text(decision.banlanShutterLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (enabled) scheme.primary else scheme.onSurfaceVariant)
+            }
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (onGallery != null) TextButton(onClick = onGallery, enabled = galleryEnabled,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text("相册") }
+        }
     }
 }
 

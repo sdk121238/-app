@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.vitiligo.VitiligoApplication
 import com.example.vitiligo.data.sync.PatientWorkspace
+import com.example.vitiligo.presentation.banlan.BanlanCameraTheme
 import com.example.vitiligo.presentation.components.InfoCard
 
 /** 草稿在数据库登记后才进入复核；返回时等待编辑写入，不把内存状态当成已保存。 */
@@ -112,17 +113,24 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text(if (state.pendingPhoto == null) "正在导入图片，请稍候…" else "正在登记照片，随后进入复核…")
                 }
-                else -> CameraCaptureScreen(app.openCvReady,
-                    onCaptured = { path, device -> vm.captured(path, device, false) },
-                    onCameraError = vm::reportError,
-                    onBack = { vm.leave(onBack) }, referencePath = state.referencePath, identity = identity,
-                    sessionBusy = state.busy, onCaptureStarted = { vm.beginCapture() },
-                    onImportPhoto = selectPhoto.takeUnless { replacesCaptureId != null },
-                    referenceAnnotation = state.referenceAnnotation,
-                    onGatedCaptured = { path, device, passed -> vm.captured(path, device, banlan && !passed, passed) },
-                    onReferenceCaptured = vm::capturedReference,
-                    banlanMode = banlan, captureDirectory = banlanWorkspace?.directory,
-                    spotToolbar = spotToolbar)
+                else -> {
+                    val camera: @Composable () -> Unit = {
+                        CameraCaptureScreen(app.openCvReady,
+                            onCaptured = { path, device -> vm.captured(path, device, false) },
+                            onCameraError = vm::reportError,
+                            onBack = { vm.leave(onBack) }, referencePath = state.referencePath, identity = identity,
+                            sessionBusy = state.busy, onCaptureStarted = { vm.beginCapture() },
+                            onImportPhoto = selectPhoto.takeUnless { replacesCaptureId != null },
+                            referenceAnnotation = state.referenceAnnotation,
+                            onGatedCaptured = { path, device, passed -> vm.captured(path, device, banlan && !passed, passed) },
+                            onReferenceCaptured = vm::capturedReference,
+                            banlanMode = banlan, captureDirectory = banlanWorkspace?.directory,
+                            spotToolbar = spotToolbar)
+                    }
+                    if (banlan) BanlanCameraTheme {
+                        Surface(Modifier.fillMaxSize(), content = camera)
+                    } else camera()
+                }
             }
         }
     }

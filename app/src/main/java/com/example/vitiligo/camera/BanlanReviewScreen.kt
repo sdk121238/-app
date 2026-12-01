@@ -115,8 +115,18 @@ internal fun BanlanReviewScreen(
     val roi = remember(image, editor.points) {
         image?.let { BanlanRoi.restore(editor.points, it.width, it.height) }
     }
-    val suggestedRoi = remember(image, sticker) { image?.let { suggestBanlanRoi(it.width, it.height, sticker) } }
-    val box = roi ?: suggestedRoi
+    val shouldSuggest = image != null && verified != null && step == BOX_STEP && roi == null
+    var automaticRoi by remember(image, verified) { mutableStateOf<BanlanRoi?>(null) }
+    var suggestionFinished by remember(image, verified) { mutableStateOf(false) }
+    LaunchedEffect(image, verified, shouldSuggest) {
+        if (shouldSuggest && !suggestionFinished) {
+            automaticRoi = withContext(Dispatchers.Default) { suggestBanlanRoi(image, verified, algorithms) }
+            suggestionFinished = true
+        }
+    }
+    val findingRoi = shouldSuggest && !suggestionFinished
+    val fallbackRoi = remember(image, verified) { image?.let { defaultBanlanRoi(it.width, it.height, sticker) } }
+    val box = roi ?: automaticRoi ?: fallbackRoi.takeUnless { findingRoi }
     val reference = editor.reference?.takeIf {
         image != null && roi != null && banlanReferenceIsValid(it, roi, sticker, image.width, image.height)
     }
@@ -217,7 +227,7 @@ internal fun BanlanReviewScreen(
             return@Column
         }
         val showBox = verified != null && !chosenAppearance
-        val changeBox: ((BanlanRoi) -> Unit)? = if (!working && showBox && step == BOX_STEP) {
+        val changeBox: ((BanlanRoi) -> Unit)? = if (!working && showBox && step == BOX_STEP && !findingRoi) {
             { next -> update(editor.copy(points = next.points, edited = true, confirmed = false)) }
         } else null
         val chooseReference: ((ImagePoint) -> Unit)? = if (!working && showBox && step == REFERENCE_STEP && roi != null) {
@@ -242,8 +252,13 @@ internal fun BanlanReviewScreen(
             }
             step == BOX_STEP -> {
                 Text("框选范围", style = MaterialTheme.typography.titleMedium)
-                Text("拖动框或四角，圈住小斑点")
-                Button(enabled = !working, onClick = {
+                Text(when {
+                    findingRoi -> "正在寻找小斑点"
+                    roi != null -> "拖动框或四角，圈住小斑点"
+                    automaticRoi != null -> "已建议范围，请确认是否完整圈住小斑点"
+                    else -> "没找到明确的范围，请拖动框或四角圈住小斑点"
+                })
+                Button(enabled = !working && !findingRoi, onClick = {
                     when {
                         box == null || !box.hasDetailPixels -> message = "请框住完整的范围"
                         box.intersects(sticker) -> message = "把小贴留在框选范围外"
@@ -592,7 +607,15 @@ private fun overlapsConvex(first: List<ImagePoint>, second: List<ImagePoint>): B
     return !separates(first) && !separates(second)
 }
 
-private fun suggestBanlanRoi(width: Int, height: Int, sticker: List<ImagePoint>): BanlanRoi {
+/** 将算法建议转为复核框，保证可用于现有的小贴排除和测量流程。 */
+internal fun suggestBanlanRoi(image: Bitmap, verified: BanlanInspection.Verified, algorithms: AlgorithmModules): BanlanRoi? {
+    val points = algorithms.lesionBox.suggest(image, verified.sticker) ?: return null
+    return BanlanRoi.restore(points, image.width, image.height)
+        ?.takeIf { it.hasDetailPixels && !it.intersects(verified.sticker) }
+}
+
+/** 暂无明确建议时提供可拖动的起始框。 */
+private fun defaultBanlanRoi(width: Int, height: Int, sticker: List<ImagePoint>): BanlanRoi {
     val halfWidth = width / 6f
     val halfHeight = height / 6f
     fun around(x: Float, y: Float) = BanlanRoi(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight)

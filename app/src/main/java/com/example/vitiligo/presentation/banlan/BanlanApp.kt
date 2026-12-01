@@ -317,6 +317,8 @@ fun BanlanApp(app: VitiligoApplication) {
                                 spot, history, back, onCapture = { openCapture(spotId) },
                                 onOpen = { captureId -> nav.navigate("saved/${Uri.encode(spotId)}/${Uri.encode(captureId)}") },
                                 onCompare = { openSpot(spotId, "compare") },
+                                onExport = { report.open(spotId) },
+                                exportEnabled = report.enabled,
                             )
                             "compare" -> BanlanCompare(spot, history, back)
                             "trend" -> BanlanTrend(spot, history, back)

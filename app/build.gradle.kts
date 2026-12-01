@@ -3,8 +3,8 @@ import java.time.format.DateTimeFormatter
 import java.nio.file.Files
 import com.android.build.api.artifact.SingleArtifact
 
-val banlanVersionName = "1.20.2"
-val banlanVersionCode = 32
+val banlanVersionName = "1.21.1"
+val banlanVersionCode = 34
 
 plugins {
     // Android 应用、Kotlin/Compose 编译与 Room 注解处理器。

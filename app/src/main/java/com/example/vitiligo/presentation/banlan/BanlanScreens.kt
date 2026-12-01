@@ -5,11 +5,13 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -174,19 +176,23 @@ internal fun BanlanMain(
                 BanlanTab.ME -> myPage()
             }
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-            // 三个入口等宽，让拍拍位于屏幕中线。
-            Row(Modifier.fillMaxWidth().height(84.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f)) { BanlanDestinationItem(BanlanTab.HOME, tab) { tab = BanlanTab.HOME } }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Row(Modifier.fillMaxWidth()) {
-                        NavigationBarItem(selected = true, enabled = captureReady, onClick = onPick,
-                            icon = { AppGlyph(Glyph.CAMERA, tint = MaterialTheme.colorScheme.onPrimary) },
-                            label = { Text("拍拍") },
-                            colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary))
-                    }
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                // 三个入口等宽，深梅色的拍拍按钮位于屏幕中线。
+                Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BanlanDestinationItem(BanlanTab.HOME, tab) { tab = BanlanTab.HOME }
+                    NavigationBarItem(selected = false, enabled = captureReady, onClick = onPick, icon = {
+                        val scheme = MaterialTheme.colorScheme
+                        Box(Modifier.size(width = 64.dp, height = 32.dp)
+                            .background(if (captureReady) scheme.primary else scheme.surfaceVariant, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            AppGlyph(Glyph.CAMERA, Modifier.size(20.dp),
+                                tint = if (captureReady) scheme.onPrimary else scheme.onSurfaceVariant)
+                        }
+                    }, label = { Text("拍拍") })
+                    BanlanDestinationItem(BanlanTab.ME, tab) { tab = BanlanTab.ME }
                 }
-                Row(Modifier.weight(1f)) { BanlanDestinationItem(BanlanTab.ME, tab) { tab = BanlanTab.ME } }
             }
         }
     }
@@ -199,6 +205,7 @@ private fun RowScope.BanlanDestinationItem(destination: BanlanTab, current: Banl
         onClick = onClick,
         icon = { AppGlyph(destination.icon, tint = LocalContentColor.current) },
         label = { Text(destination.label) },
+        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer),
     )
 }
 
@@ -596,6 +603,7 @@ internal fun BanlanDraftLink(spot: Lesion, draft: CaptureDraftEntity, number: In
 internal fun BanlanPage(
     title: String, onBack: (() -> Unit)? = null, lead: (@Composable () -> Unit)? = null,
     fixedTitle: Boolean = false, footer: (@Composable () -> Unit)? = null, subtitle: String? = null,
+    masthead: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val header: @Composable () -> Unit = {
@@ -605,7 +613,8 @@ internal fun BanlanPage(
             }
             if (lead != null) lead()
             Column(Modifier.weight(1f)) {
-                Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+                Text(title, Modifier.semantics { heading() },
+                    style = if (masthead != null) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium)
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -618,7 +627,12 @@ internal fun BanlanPage(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = if (fixedTitle) 12.dp else 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (!fixedTitle) item { header() }
+            if (!fixedTitle) item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    masthead?.invoke()
+                    header()
+                }
+            }
             content()
         }
         if (footer != null) Surface {
@@ -629,7 +643,8 @@ internal fun BanlanPage(
 
 @Composable
 internal fun BanlanButton(label: String, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label) }
+    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = MaterialTheme.shapes.medium) { Text(label) }
 }
 
 @Composable

@@ -12,6 +12,7 @@ import com.example.vitiligo.algorithms.ContourGeometry
 import com.example.vitiligo.domain.auth.AccountRole
 import com.example.vitiligo.data.local.CaptureDraftEntity
 import com.example.vitiligo.data.local.isVerifiedV1Sticker
+import com.example.vitiligo.data.sync.PatientWorkspace
 import com.example.vitiligo.domain.model.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -26,10 +27,13 @@ data class CaptureSessionUiState(val draft: CaptureDraftEntity? = null, val load
     val contextLabel: String get() = identity?.contextLabel.orEmpty()
 }
 
-class CaptureSessionViewModel(private val app: VitiligoApplication, private val lesionId: String, private val draftId: String?) : ViewModel() {
+class CaptureSessionViewModel(private val app: VitiligoApplication, private val lesionId: String,
+    private val draftId: String?, banlanWorkspace: PatientWorkspace? = null,
+    private val replacesCaptureId: String? = null) : ViewModel() {
     // 捕获创建时工作区；退出/切换身份后旧回调不能写入另一个账号。
-    private val workspace = app.workspace
-    private val session = app.auth.session.value
+    private val banlan = banlanWorkspace != null
+    private val workspace = banlanWorkspace ?: app.workspace
+    private val session = if (banlan) null else app.auth.session.value
     private val doctor = session?.let { !it.offline && it.profile.role == AccountRole.HOSPITAL_STAFF } == true
     private val mutable = MutableStateFlow(CaptureSessionUiState())
     val state = mutable.asStateFlow()
@@ -44,6 +48,8 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
     )
     private var pendingCapture: PendingPhoto? = null
     private var restoredImportUri: Uri? = null
+    private var replacementTargetId = replacesCaptureId
+    private var supersededDraftId: String? = null
     /** 展示采集错误并解除拍照占用，使用户能够重试。 */
     fun reportError(message: String) {
         mutable.value = mutable.value.copy(error = message,
@@ -85,8 +91,9 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
                 }
                 currentCoroutineContext().ensureActive()
                 val path = requireNotNull(photo).absolutePath
-                pendingCapture = PendingPhoto(path, "相册导入 · ${android.os.Build.MODEL}", false,
-                    "相册导入，记录时间为导入时间；未执行实时拍摄门控。分析副本已修正方向并按需缩小，请核实尺度与颜色参考。")
+                pendingCapture = PendingPhoto(path, "相册导入 · ${android.os.Build.MODEL}", banlan,
+                    if (banlan) "相册照片只保存外观"
+                    else "相册导入，记录时间为导入时间；未执行实时拍摄门控。分析副本已修正方向并按需缩小，请核实尺度与颜色参考。")
                 handedOff = true
                 mutable.value = mutable.value.copy(pendingPhoto = path)
                 registerPendingPhoto()
@@ -104,12 +111,22 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
                 val patient = workspace.patients.get(lesion.patientId) ?: error("患者不存在")
                 val ordinal = lesionOrdinals(workspace.lesions.observeForPatient(patient.id).first())[lesionId]
                     ?: error("无法确认病灶编号，请返回患者档案")
-                val identity = patient.captureIdentity(ordinal, lesion.bodySite)
-                val history = workspace.captures.observeForLesion(lesionId).first()
+                val identity = patient.captureIdentity(ordinal, lesion.bodySite).let {
+                    if (banlan) it.copy(patientName = lesion.note, lesionNumber = null) else it
+                }
+                val draft = draftId?.let { workspace.drafts.get(it) }
+                    ?: replacesCaptureId?.let { workspace.database.drafts().getReplacement(it) }
+                require(draftId == null || draft != null || replacesCaptureId != null) { "草稿已完成或已删除" }
+                require(draft == null || draft.lesionId == lesionId) { "草稿不属于当前病灶" }
+                replacementTargetId = draft?.replacesCaptureId ?: replacesCaptureId
+                val history = workspace.captures.observeForLesion(lesionId).first().filter { it.id != replacementTargetId }
                 val reference = withContext(Dispatchers.IO) {
                     val available = history.filter { File(it.imagePath).isFile }
-                    val preferred = if (doctor) available.filter(CaptureRecord::isStandardClinicCapture).ifEmpty { available }
-                        else available
+                    val preferred = when {
+                        banlan -> available.sortedByDescending { it.capturedAt }.take(1)
+                        doctor -> available.filter(CaptureRecord::isStandardClinicCapture).ifEmpty { available }
+                        else -> available
+                    }
                     val outlined = preferred.firstNotNullOfOrNull { record ->
                         val annotation = record.annotation ?: return@firstNotNullOfOrNull null
                         if (record.referenceOnly == true ||
@@ -124,8 +141,6 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
                     val fallback = if (doctor) preferred.firstOrNull(CaptureRecord::hasFollowUpMeasurement) else null
                     outlined ?: (fallback ?: preferred.firstOrNull())?.let { it.imagePath to null }
                 }
-                val draft = draftId?.let { workspace.drafts.get(it) ?: error("草稿已完成或已删除") }
-                require(draft == null || draft.lesionId == lesionId) { "草稿不属于当前病灶" }
                 pendingEditor = draft?.editorState; lastEditor = pendingEditor
                 mutable.value = CaptureSessionUiState(draft = draft, loading = false,
                     identity = identity, referencePath = reference?.first,
@@ -142,7 +157,7 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
 
     internal fun captured(path: String, device: String, referenceOnly: Boolean, liveMarkerGatePassed: Boolean) {
         val doctorGate = !referenceOnly && liveMarkerGatePassed && state.value.takingPhoto &&
-            doctor && session?.sessionId == app.auth.session.value?.sessionId
+            (banlan || doctor && session?.sessionId == app.auth.session.value?.sessionId)
         acceptCapturedPhoto(PendingPhoto(path, device, referenceOnly,
             if (referenceOnly) "用户选择仅拍参考照片，本次按参考记录保存" else null, doctorGate))
     }
@@ -168,7 +183,11 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
         val photo = requireNotNull(pendingCapture)
         val draft = workspace.drafts.create(
             lesionId, photo.path, photo.device, photo.referenceOnly, photo.qualityNote, photo.doctorLiveMarkerGatePassed,
+            banlanOrigin = if (!banlan) null else if (photo.device.startsWith("相册导入")) "ALBUM_IMPORT" else "CAMERA_LIVE",
+            replacesCaptureId = replacementTargetId,
+            supersedesDraftId = supersededDraftId,
         )
+        supersededDraftId = null
         pendingEditor = null; lastEditor = null; pendingCapture = null
         mutable.value = mutable.value.copy(draft = draft, completed = null, pendingPhoto = null, savedCaptureId = null)
     }
@@ -201,7 +220,10 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
     }
     /** 保存当前草稿并重置编辑会话，为重新采集准备界面。 */
     fun retake() = runOperation {
-        editorJob?.cancelAndJoin(); persistEditor()
+        editorJob?.cancelAndJoin()
+        val draft = state.value.draft
+        persistEditor()
+        supersededDraftId = draft?.takeIf { it.replacesCaptureId != null }?.captureId
         mutable.value = mutable.value.copy(draft = null, error = null)
         pendingEditor = null; lastEditor = null
     }
@@ -229,11 +251,31 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
         archive(draft) { workspace.drafts.complete(draft.captureId, calibration, analysis, annotation) }
     }
 
+    /** 消费版量测及外观记录走同一个本机事务。 */
+    internal fun completeBanlan(
+        tag: String?, calibration: CalibrationInfo? = null, analysis: AnalysisResult? = null,
+        annotation: LesionAnnotation? = null, appearanceReason: BanlanAppearanceReason? = null,
+    ) = runOperation {
+        check(banlan)
+        val draft = state.value.draft ?: return@runOperation
+        if (annotation != null) require(ContourGeometry.isValid(annotation.points))
+        editorJob?.cancelAndJoin()
+        persistEditor()
+        val batch = app.getSharedPreferences("banlan_profile", android.content.Context.MODE_PRIVATE).getString("patchBatch", null)
+        val record = workspace.drafts.saveBanlan(draft.captureId, calibration, analysis, annotation, tag,
+            resumed = draftId != null, patchBatch = batch, appearanceReason = appearanceReason?.name)
+        showArchive(record)
+    }
+
     private suspend fun archive(draft: CaptureDraftEntity, save: suspend () -> Unit) {
         val record = workspace.database.withTransaction {
             save()
             checkNotNull(workspace.captures.get(draft.captureId)) { "无法读取本次保存的记录" }
         }
+        showArchive(record)
+    }
+
+    private fun showArchive(record: CaptureRecord) {
         pendingEditor = null
         lastEditor = null
         mutable.value = mutable.value.copy(draft = null, savedCaptureId = record.id, completed = record)

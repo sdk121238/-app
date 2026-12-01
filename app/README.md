@@ -1,15 +1,30 @@
-# app 模块
+# Android 应用与共享代码
 
-这里是唯一的 Android 应用模块，包含应用级 Gradle 配置、Manifest、主源码、资源和 JVM 单元测试。应用 ID、SDK 版本、Java/Kotlin 目标版本及第三方库在 `build.gradle.kts` 中维护。
+app/build.gradle.kts 定义三种构建变体。banlanDebug 是斑斓，debug 和 release 是原随访版。斑斓通过独立包名与医生版隔离数据。
 
-## 子目录
+## 入口
 
-- `src/`：原生 Kotlin 界面、手机 CameraX 采集、图像算法、Room 存储和单元测试。
-- `build/`：Gradle 生成的中间文件、APK 和构建报告；不要手工编辑或提交其内容。
+源码前缀为 src/main/java/com/example/vitiligo/。
 
-## 本目录文件
+| 位置 | 作用 |
+| --- | --- |
+| MainActivity.kt | 按构建配置挂载斑斓或原随访导航 |
+| VitiligoApplication.kt | 初始化 OpenCV，装配算法与各自的数据空间 |
+| presentation/banlan/ | 斑斓页面、导航、提醒、资料与数据管理 |
+| presentation/ | 原随访页面及共享的历史图、对齐、打印和报告组件 |
+| camera/ | CameraX、实时质检、参数锁定、草稿和两版照片复核 |
+| algorithms/ | 可替换的识别、分割、测量及 ORB/RANSAC 对齐 |
+| domain/ | 公共数据模型、测量规则与仓库接口 |
+| data/local/ | Room 表、DAO、序列化和数据库迁移 |
+| data/repository/ | 草稿、归档、删除和 Room 仓库 |
+| data/remote/、data/sync/ | 原随访账号认证和同步实现 |
+| src/banlanDebug/ | 斑斓专用清单、图标和提醒 receiver 声明 |
+| src/debug/ | 原随访调试网络配置 |
+| src/test/ | JVM 规则与回归测试 |
+| src/androidTest/ | 原生相机、OpenCV、持久化和页面流程验证 |
 
-- `build.gradle.kts`：定义 Android 插件、SDK、应用 ID、依赖和打包设置。
+## 复用约定
 
+斑斓复用 CaptureSessionScreen，显式传入 banlanWorkspace，避免进入医生账号的数据空间。DoctorCaseReport.kt 的报告引擎支持消费版文案、本机导出和逐张照片页；CaptureHistoryScreen.kt 的 TrendChart 被两版复用，斑斓传入真实日期；HistoricalAlignmentPanel.kt 共享图像对齐，按消费版参数切换文案；CalibrationStickerScreen.kt 共享实际尺寸 PDF 打印。
 
-`build/outputs/apk/debug/app-debug.apk` 是工具生成的标准构建文件。每次 `assembleDebug` 还会自动保存独立安装包到项目根目录的 `output/`，文件名含版本号、phone、arm64 和毫秒时间戳，不覆盖已有文件。修改业务功能时应编辑 `src/` 下的源文件。
+当前数据库版本为 9。历史迁移用于读取已经安装的应用数据。修改公共算法时同时验证两版，数据结果保留算法、标定版本与原图坐标。只记录外观的照片不进入定量曲线。

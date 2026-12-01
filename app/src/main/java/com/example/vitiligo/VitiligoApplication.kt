@@ -37,6 +37,7 @@ class VitiligoApplication : Application() {
         super.onCreate()
         // 原生 OpenCV 初始化失败时保留应用可用性，由使用视觉算法的功能显示明确错误。
         openCvReady = runCatching { OpenCVLoader.initLocal() }.getOrDefault(false)
+        if (BuildConfig.BANLAN) return
         val scheduler = WorkspaceSyncScheduler(this)
         processScope.launch {
             combine(auth.session, unlockedSession) { session, _ ->
@@ -60,6 +61,8 @@ class VitiligoApplication : Application() {
     val auth by lazy { ConnectedAuthRepository(this,
         com.example.vitiligo.data.auth.OfflineAuthRepository(com.example.vitiligo.data.auth.PreferencesOfflineSessionStore(this)), backendSettings) }
     private val workspaces = mutableMapOf<String, PatientWorkspace>()
+    /** 消费版的数据放在独立空间，并且没有远端传输。 */
+    internal val banlanWorkspace by lazy { PatientWorkspace(this, "banlan-local", null, {}, actorId = "banlan-local") }
     /** 每次登录创建会话绑定容器，同账号复用数据库；退出前启动的工作不能跨会话写入。 */
     val workspace: PatientWorkspace get() = workspaceFor(auth.session.value)
 

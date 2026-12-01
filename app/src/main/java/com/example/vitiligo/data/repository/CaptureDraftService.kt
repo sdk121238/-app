@@ -1,10 +1,15 @@
 package com.example.vitiligo.data.repository
 
 import androidx.room.withTransaction
+import com.example.vitiligo.camera.BanlanReviewTag
 import com.example.vitiligo.camera.EditorDraftSnapshot
+import com.example.vitiligo.camera.banlanReviewMode
+import com.example.vitiligo.camera.banlanReviewTags
 import com.example.vitiligo.data.local.*
 import com.example.vitiligo.domain.model.*
+import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -41,19 +46,43 @@ class CaptureDraftService(
         referenceOnly: Boolean,
         qualityNote: String?,
         doctorLiveMarkerGatePassed: Boolean,
+        banlanOrigin: String? = null,
+        replacesCaptureId: String? = null,
+        supersedesDraftId: String? = null,
     ): CaptureDraftEntity = withContext(Dispatchers.IO) {
-        database.withTransaction {
+        val draft = database.withTransaction {
             val file = capturePhotoFile(capturesDirectory, path)
             require(file.isFile) { "原图不存在或不是普通文件" }
             require(database.lesions().get(lesionId) != null) { "病灶不存在" }
+            val replaced = replacesCaptureId?.let {
+                require(banlanOrigin != null)
+                replacementTarget(it, lesionId)
+            }
+            val previous = replacesCaptureId?.let { database.drafts().getReplacement(it) }
+            require(previous?.captureId == supersedesDraftId) { "已有可以继续的重拍草稿" }
+            val savedLabels = replaced?.let { prior ->
+                runCatching { JsonParser.parseString(prior.metadataJson).asJsonObject.get("banlanTag")?.asString }
+                    .getOrNull()?.split('、')
+            }.orEmpty()
+            val previousMode = EditorDraftSnapshot.decode(previous?.editorState)?.mode?.takeIf { it.startsWith("banlan-review:") }
+            val tags = previousMode?.let(::banlanReviewTags) ?: BanlanReviewTag.entries.filterTo(linkedSetOf()) { it.label in savedLabels }
+            val markerGate = doctorLiveMarkerGatePassed && !referenceOnly && !deviceModel.startsWith("相册导入")
+            val editor = if (previousMode != null || tags.isNotEmpty()) {
+                EditorDraftSnapshot(mode = banlanReviewMode(photoOnly = false, tags = tags), doctorLiveMarkerGatePassed = markerGate)
+            } else EditorDraftSnapshot(doctorLiveMarkerGatePassed = true).takeIf { markerGate }
             CaptureDraftEntity(
-                UUID.randomUUID().toString(), lesionId, file.path, deviceModel,
+                previous?.captureId ?: UUID.randomUUID().toString(), lesionId, file.path, deviceModel,
                 System.currentTimeMillis(),
-                editorState = if (doctorLiveMarkerGatePassed && !referenceOnly && !deviceModel.startsWith("相册导入"))
-                    EditorDraftSnapshot(doctorLiveMarkerGatePassed = true).encode() else null,
-                referenceOnly = referenceOnly, qualityNote = qualityNote,
-            ).also { database.drafts().upsert(it) }
+                editorState = editor?.encode(),
+                referenceOnly = referenceOnly, qualityNote = qualityNote, banlanOrigin = banlanOrigin,
+                replacesCaptureId = replacesCaptureId,
+            ).also {
+                database.drafts().upsert(it)
+                if (previous != null) queuePhotoCleanup(previous.imagePath)
+            }
         }
+        if (supersedesDraftId != null) withContext(NonCancellable) { cleanRetakePhotos() }
+        draft
     }
 
     /** 确认草稿仍存在后保存编辑状态，支持继续复核。 */
@@ -92,18 +121,63 @@ class CaptureDraftService(
         finish(id) { it.photoOnlyRecord() }
     }
 
-    /** 在同一事务中写入历史、加入上传队列并移除草稿。 */
-    private suspend fun finish(id: String, record: (CaptureDraftEntity) -> CaptureEntity) = withContext(Dispatchers.IO) {
-        database.withTransaction {
+    /** 消费版保存标签和结果，不创建上传任务。 */
+    internal suspend fun saveBanlan(
+        id: String, calibration: CalibrationInfo? = null, analysis: AnalysisResult? = null,
+        annotation: LesionAnnotation? = null, tag: String? = null,
+        resumed: Boolean = false, patchBatch: String? = null, appearanceReason: String? = null,
+    ): CaptureRecord = finish(id, enqueueUpload = false) {
+        it.banlanRecord(calibration, analysis, annotation, tag, resumed, patchBatch, appearanceReason)
+    }.toDomain()
+
+    private suspend fun replacementTarget(id: String, lesionId: String): CaptureEntity {
+        val prior = requireNotNull(database.captures().get(id)) { "原记录已删除" }
+        require(prior.lesionId == lesionId && !prior.toDomain().isStandardClinicCapture()) { "原记录已变更，不能替换" }
+        return prior
+    }
+
+    /** 新照片沿用被替换记录的 ID，事务提交后才清理旧照片。 */
+    private suspend fun finish(id: String, enqueueUpload: Boolean = true, record: (CaptureDraftEntity) -> CaptureEntity): CaptureEntity = withContext(Dispatchers.IO) {
+        val (saved, replaced) = database.withTransaction {
             val draft = requireNotNull(database.drafts().get(id)) { "草稿不存在或已完成" }
             require(database.lesions().get(draft.lesionId) != null) { "病灶不存在" }
             require(capturePhotoFile(capturesDirectory, draft.imagePath).isFile) { "原图不存在" }
-            database.captures().upsert(record(draft))
-            database.uploads().upsert(UploadTaskEntity("upload-${draft.captureId}", draft.captureId, SyncStatus.PENDING.name, 0, null))
+            val replaced = draft.replacesCaptureId?.let {
+                require(!enqueueUpload)
+                replacementTarget(it, draft.lesionId)
+            }
+            val archived = record(draft).let { if (replaced == null) it else it.copy(id = replaced.id) }
+            database.captures().upsert(archived)
+            if (enqueueUpload) database.uploads().upsert(
+                UploadTaskEntity("upload-${draft.captureId}", draft.captureId, SyncStatus.PENDING.name, 0, null))
             database.clinic().insertAudit(ClinicAudit(
-                UUID.randomUUID().toString(), actorId, "CAPTURE_FINALIZED", draft.captureId, System.currentTimeMillis(),
+                UUID.randomUUID().toString(), actorId,
+                if (replaced == null) "CAPTURE_FINALIZED" else "CAPTURE_REPLACED", archived.id, System.currentTimeMillis(),
             ))
             database.drafts().delete(id)
+            if (replaced != null) queuePhotoCleanup(replaced.imagePath)
+            archived to (replaced != null)
+        }
+        if (replaced) withContext(NonCancellable) { cleanRetakePhotos() }
+        saved
+    }
+
+    /** 和替换记录一起提交待清理路径，进程重启后仍可再次清理。 */
+    private suspend fun queuePhotoCleanup(path: String) {
+        database.sync().saveValue(SyncValueEntity(PHOTO_CLEANUP_PREFIX + UUID.randomUUID(), path))
+    }
+
+    internal suspend fun cleanRetakePhotos() = withContext(Dispatchers.IO) {
+        try {
+            database.sync().values(PHOTO_CLEANUP_PREFIX).forEach { pending ->
+                database.withTransaction {
+                    if (cleanUnreferencedPhoto(pending.value)) database.sync().deleteValue(pending.key)
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // 保留待清理路径，下次启动或重拍完成时继续。
         }
     }
 
@@ -113,10 +187,17 @@ class CaptureDraftService(
             database.drafts().get(id)?.also { database.drafts().delete(id) }?.imagePath
         } ?: return@withContext
         // 删除已提交后再清理文件；清理时重新检查引用并锁定写事务，避免并发保存使用同一照片。
+        check(cleanUnreferencedPhoto(path)) { "草稿已删除，但照片清理失败" }
+    }
+
+    private suspend fun cleanUnreferencedPhoto(path: String): Boolean =
         database.withTransaction {
             val references = database.captures().imagePaths() + database.drafts().imagePaths() +
                 com.example.vitiligo.data.sync.ConflictBackups(database).imagePaths()
-            check(deleteUnreferencedCapturePhoto(capturesDirectory, path, references)) { "草稿已删除，但照片清理失败" }
+            deleteUnreferencedCapturePhoto(capturesDirectory, path, references)
         }
+
+    private companion object {
+        const val PHOTO_CLEANUP_PREFIX = "local:obsolete-capture-photo:"
     }
 }

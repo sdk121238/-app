@@ -54,23 +54,8 @@ interface CalibrationAnalyzer {
     fun analyze(markerId: String?, markerWidthMm: Double, markerWidthPx: Double): Result<CalibrationInfo>
 }
 
-/** 把清晰度、曝光和标记状态合并为可解释的质量报告。 */
-interface QualityChecker {
-    /** 综合清晰度、曝光和标记状态给出质量评分及问题。 */
-    fun check(sharpness: Double, exposure: Double, markerVisible: Boolean): QualityReport
-}
-
 /** 根据病灶像素统计和标定结果计算面积与综合色差。 */
 interface LesionAnalyzer {
     /** 按标定尺度换算病灶面积，并计算与参考颜色的色差。 */
     fun analyze(pixelCount: Int, averageColor: LabColor, referenceColor: LabColor, calibration: CalibrationInfo): AnalysisResult
 }
-
-/** 判断两次采集是否具备比较所需的标记与尺度条件。 */
-interface HistoryAligner {
-    /** 校验标记与尺度条件，给出两次采集能否比较的结果。 */
-    fun align(hasReliableMarker: Boolean, scaleDelta: Double): AlignmentResult
-}
-
-data class QualityReport(val passed: Boolean, val issues: List<String>, val score: Double)
-data class AlignmentResult(val usable: Boolean, val scale: Double?, val reason: String? = null)

@@ -21,6 +21,7 @@ import com.example.vitiligo.presentation.components.*
 import com.example.vitiligo.presentation.theme.VitiligoTheme
 import com.example.vitiligo.presentation.auth.DoctorUnlockScreen
 import com.example.vitiligo.presentation.auth.doctorUnlockEnabled
+import com.example.vitiligo.presentation.banlan.BanlanApp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -30,7 +31,10 @@ class MainActivity : ComponentActivity() {
         // 固定浅色背景配深色系统图标，Android 15 边到边布局也使用同一套安全区策略。
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE))
-        setContent { VitiligoApp() }
+        setContent {
+            if (BuildConfig.BANLAN) BanlanApp(application as VitiligoApplication)
+            else VitiligoApp()
+        }
     }
 }
 

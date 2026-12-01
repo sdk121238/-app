@@ -17,19 +17,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.vitiligo.VitiligoApplication
+import com.example.vitiligo.data.sync.PatientWorkspace
 import com.example.vitiligo.presentation.components.InfoCard
 
 /** 草稿在数据库登记后才进入复核；返回时等待编辑写入，不把内存状态当成已保存。 */
 @Composable
 fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? = null,
-    onSaved: ((String) -> Unit)? = null, onOpenHistory: ((String) -> Unit)? = null) {
+    onSaved: ((String) -> Unit)? = null, onOpenHistory: ((String) -> Unit)? = null,
+    banlanWorkspace: PatientWorkspace? = null, replacesCaptureId: String? = null,
+    spotToolbar: (@Composable (enabled: Boolean) -> Unit)? = null) {
     val app = LocalContext.current.applicationContext as VitiligoApplication
-    val factory = remember(app, lesionId, draftId) { object : androidx.lifecycle.ViewModelProvider.Factory {
+    val banlan = banlanWorkspace != null
+    val factory = remember(app, lesionId, draftId, banlanWorkspace, replacesCaptureId) { object : androidx.lifecycle.ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         /** 创建绑定当前病灶与草稿的会话模型，供页面恢复采集状态。 */
-        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = CaptureSessionViewModel(app, lesionId, draftId) as T
+        override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+            CaptureSessionViewModel(app, lesionId, draftId, banlanWorkspace, replacesCaptureId) as T
     } }
-    val vm: CaptureSessionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(key = "capture-$lesionId-${draftId ?: "new"}", factory = factory)
+    val vm: CaptureSessionViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        key = "capture-$lesionId-${draftId ?: "new"}-${replacesCaptureId.orEmpty()}", factory = factory)
     val state by vm.state.collectAsState()
     val identity = state.identity
     // 保存事务结束后按采集 ID 打开医生对比页，避免把另一条新记录误作本次照片。
@@ -52,10 +58,18 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("请稍候，正在将照片或编辑内容写入本机。") }
     })
     Column(Modifier.fillMaxSize()) {
-        state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        state.error?.let {
+            val message = when {
+                !banlan -> it
+                state.draft != null || state.pendingPhoto != null -> "没有保存成功，已经帮你暂存，稍后再试"
+                state.identity == null -> "暂时打不开这个小斑点"
+                else -> "这次没拍下来，再试一次吧"
+            }
+            Text(message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+        }
         Box(Modifier.weight(1f)) {
             when {
-                state.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
+                state.loading || (banlan && state.completed != null) -> CircularProgressIndicator(Modifier.padding(24.dp))
                 state.completed != null -> {
                     val record = state.completed!!
                     SavedCaptureScreen(record, state.contextLabel, onBack,
@@ -64,8 +78,15 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
                 }
                 state.draft != null -> {
                     val draft = state.draft!!
-                    key(draft.captureId) {
-                        CaptureReviewScreen(draft.imagePath, app.openCvReady,
+                    key(draft.captureId, draft.imagePath) {
+                        if (banlan) BanlanReviewScreen(
+                            draft, app.openCvReady, state.busy, onBack = { vm.leave(onBack) },
+                            onRetake = vm::retake, onEditorState = vm::editorChanged,
+                            onSaveAppearance = { tag, reason -> vm.completeBanlan(tag, appearanceReason = reason) },
+                            onSaveMeasurement = { calibration, analysis, annotation, tag ->
+                                vm.completeBanlan(tag, calibration, analysis, annotation)
+                            },
+                        ) else CaptureReviewScreen(draft.imagePath, app.openCvReady,
                             onBack = { vm.leave(onBack) }, onRetake = vm::retake, initialEditorState = draft.editorState,
                             onEditorState = vm::editorChanged, referenceOnly = draft.referenceOnly,
                             onPhotoOnly = vm::photoOnly, contextLabel = state.contextLabel, sourceNote = draft.qualityNote,
@@ -76,11 +97,16 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
                     InfoCard("照片草稿尚未登记", "照片文件仍保留，请重试写入草稿记录。登记成功后即可恢复编辑。")
                     Button(onClick = vm::retryRegistration) { Text("重试登记照片") }
                 }
-                identity == null -> OutlinedButton(onClick = onBack, modifier = Modifier.padding(20.dp)) { Text("返回病例") }
+                identity == null -> OutlinedButton(onClick = onBack, modifier = Modifier.padding(20.dp)) {
+                    Text(if (banlan) "返回小斑点" else "返回病例")
+                }
                 state.pickingPhoto -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text("请从系统相册选择一张图片", style = MaterialTheme.typography.titleMedium)
-                    Text(state.contextLabel)
-                    Text("取消选择将返回拍摄页；选中的图片会复制到本机并进入分析复核。")
+                    if (banlan) Text("相册照片只保存外观")
+                    else {
+                        Text(state.contextLabel)
+                        Text("取消选择将返回拍摄页；选中的图片会复制到本机并进入分析复核。")
+                    }
                 }
                 state.busy && !state.takingPhoto -> Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -91,10 +117,12 @@ fun CaptureSessionScreen(lesionId: String, onBack: () -> Unit, draftId: String? 
                     onCameraError = vm::reportError,
                     onBack = { vm.leave(onBack) }, referencePath = state.referencePath, identity = identity,
                     sessionBusy = state.busy, onCaptureStarted = { vm.beginCapture() },
-                    onImportPhoto = selectPhoto,
+                    onImportPhoto = selectPhoto.takeUnless { replacesCaptureId != null },
                     referenceAnnotation = state.referenceAnnotation,
-                    onGatedCaptured = { path, device, passed -> vm.captured(path, device, false, passed) },
-                    onReferenceCaptured = vm::capturedReference)
+                    onGatedCaptured = { path, device, passed -> vm.captured(path, device, banlan && !passed, passed) },
+                    onReferenceCaptured = vm::capturedReference,
+                    banlanMode = banlan, captureDirectory = banlanWorkspace?.directory,
+                    spotToolbar = spotToolbar)
             }
         }
     }

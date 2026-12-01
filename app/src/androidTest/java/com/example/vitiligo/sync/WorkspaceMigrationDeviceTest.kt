@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 
-/** 使用真实 v4/v5 SQLite 数据库验证升级至 v9 后保留离线病例、采集、草稿和同步状态。 */
+/** 使用真实旧版 SQLite 数据库验证升级后保留离线病例、采集、草稿和同步状态。 */
 @RunWith(AndroidJUnit4::class)
 class WorkspaceMigrationDeviceTest {
     /** 验证第四版数据库升级后保留离线记录，并补齐未知网络字段。 */
@@ -55,7 +55,8 @@ class WorkspaceMigrationDeviceTest {
         }
         val db = Room.databaseBuilder(context, VitiligoDatabase::class.java, name)
             .addMigrations(VitiligoDatabase.MIGRATION_4_5, VitiligoDatabase.MIGRATION_5_6,
-                VitiligoDatabase.MIGRATION_6_7, VitiligoDatabase.MIGRATION_7_8, VitiligoDatabase.MIGRATION_8_9).build()
+                VitiligoDatabase.MIGRATION_6_7, VitiligoDatabase.MIGRATION_7_8, VitiligoDatabase.MIGRATION_8_9,
+                VitiligoDatabase.MIGRATION_9_10, VitiligoDatabase.MIGRATION_10_11).build()
         try {
             assertEquals("旧患者", db.patients().get("p")!!.name)
             assertEquals(1, db.lesions().get("a")?.ordinal)
@@ -97,6 +98,7 @@ class WorkspaceMigrationDeviceTest {
             assertNull(capture.referenceOnly)
             assertEquals("{}", capture.metadataJson)
             assertEquals("saved-editor", db.drafts().get("d")!!.editorState)
+            assertNull(db.drafts().get("d")!!.replacesCaptureId)
             assertTrue(db.sync().resources().isEmpty())
             db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM upload_tasks").use { assertTrue(it.moveToFirst()); assertEquals(1, it.getInt(0)) }
         } finally { db.close(); context.deleteDatabase(name) }

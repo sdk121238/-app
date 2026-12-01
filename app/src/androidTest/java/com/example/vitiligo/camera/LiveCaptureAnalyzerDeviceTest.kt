@@ -119,6 +119,33 @@ class LiveCaptureAnalyzerDeviceTest {
     }
 
     @Test
+    fun consumerGateUsesAnalyzedFramesAndRequiresExplicitAlignment() {
+        val analyzer = Analysis()
+        fun decision(report: LiveFrameReport, aligned: Boolean) = banlanCaptureQuality(
+            report, cameraReady = true, busy = false, openCvReady = true,
+            lockSupported = true, aligned = aligned, referenceLoading = false, hasReference = false,
+        )
+        val absent = analyzer.submit(SyntheticFrame(scene()))
+        assertEquals(LiveStatusTone.Fail, decision(absent, false).checks.first().status.tone)
+        assertFalse(decision(absent, false).canShoot)
+
+        val goodScene = sticker()
+        repeat(4) {
+            val report = analyzer.submit(SyntheticFrame(goodScene))
+            assertFalse(decision(report, true).canShoot)
+        }
+        val stable = analyzer.submit(SyntheticFrame(goodScene))
+        assertFalse(decision(stable, false).canShoot)
+        assertTrue(decision(stable, false).canAlign)
+        val ready = decision(stable, true)
+        assertTrue(ready.checks.all { it.status.tone == LiveStatusTone.Good })
+        assertTrue(ready.canShoot)
+
+        val dark = analyzer.submit(SyntheticFrame(sticker(background = 25)))
+        assertFalse(decision(dark, true).canShoot)
+    }
+
+    @Test
     fun invalidSceneFramesCannotAccumulateReferencePhotoStability() {
         val analysis = Analysis()
         repeat(5) {

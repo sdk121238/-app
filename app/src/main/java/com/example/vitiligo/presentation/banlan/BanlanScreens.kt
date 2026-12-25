@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,12 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.vitiligo.BuildConfig
@@ -41,9 +38,7 @@ import com.example.vitiligo.domain.model.Lesion
 import com.example.vitiligo.domain.model.isStandardClinicCapture
 import com.example.vitiligo.presentation.components.AppGlyph
 import com.example.vitiligo.presentation.components.Glyph
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -63,7 +58,9 @@ internal fun BanlanOnboarding(boundariesAccepted: Boolean, onAccept: () -> Unit,
     }
     when (step) {
         OnboardingStep.WELCOME -> BanlanPage("斑斓", lead = { BanlanMark() }) {
-            item { Text("每一抹颜色，都在悄悄讲故事", style = MaterialTheme.typography.headlineSmall) }
+            item { LensArtwork(modifier = Modifier.fillMaxWidth().height(184.dp)) }
+            item { Text("你的皮肤手账", style = MaterialTheme.typography.headlineMedium) }
+            item { Text("给关注的部位起个名字，拍下今天的样子。下次打开足迹，就能找到同一处的记录。") }
             item { BanlanButton("开始使用") { step = OnboardingStep.BOUNDARIES } }
         }
         OnboardingStep.BOUNDARIES -> BanlanPage("使用说明", onBack = { step = OnboardingStep.WELCOME }) {
@@ -79,6 +76,7 @@ internal fun BanlanOnboarding(boundariesAccepted: Boolean, onAccept: () -> Unit,
         OnboardingStep.STICKER -> BanlanStickerGuide(onContinue = { step = OnboardingStep.FIRST_SHOT })
         OnboardingStep.FIRST_SHOT -> BanlanPage("第一张", onBack = { step = OnboardingStep.STICKER }) {
             item { Text("选一块想记录的皮肤，给它起个名字。") }
+            item { CameraChoices() }
             item { BanlanButton("拍一拍") { onFinish(true) } }
             item { TextButton(onClick = { onFinish(false) }) { Text("稍后再拍") } }
         }
@@ -323,106 +321,10 @@ internal fun BanlanPickSpot(
 }
 
 @Composable
-internal fun BanlanCaptureSpotToolbar(
-    spots: List<Lesion>, currentId: String, enabled: Boolean, onSwitch: (String) -> Unit, onPick: () -> Unit,
-) {
-    val ordered = remember(spots, currentId) { spots.sortedByDescending { it.id == currentId } }
+internal fun BanlanCaptureSpotToolbar(enabled: Boolean, onSpectrum: () -> Unit, onPick: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(ordered, key = { it.id }) { spot ->
-                val current = spot.id == currentId
-                FilterChip(
-                    selected = current, enabled = enabled,
-                    onClick = { if (!current) onSwitch(spot.id) },
-                    label = { Text(spot.note.ifBlank { spot.bodySite }, Modifier.widthIn(max = 126.dp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-        }
-        TextButton(onClick = onPick, enabled = enabled) { Text("选择与草稿") }
-    }
-}
-
-@Composable
-internal fun BanlanNewSpot(onBack: () -> Unit, create: suspend (String, String) -> Unit, onCreated: () -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var site by rememberSaveable { mutableStateOf("") }
-    var customSite by rememberSaveable { mutableStateOf("") }
-    var showBodyMap by rememberSaveable { mutableStateOf(false) }
-    val resolvedSite = if (site == "其他") customSite.trim().takeIf(String::isNotEmpty)?.let { "其他 · $it" } ?: "其他" else site
-    var saving by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
-    val valid = name.isNotBlank() && resolvedSite.isNotBlank()
-    val submit: () -> Unit = {
-        if (valid && !saving) {
-            saving = true
-            failed = false
-            focus.clearFocus()
-            scope.launch {
-                try {
-                    create(name, resolvedSite)
-                    onCreated()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    failed = true
-                } finally {
-                    saving = false
-                }
-            }
-        }
-    }
-    BackHandler(enabled = saving) { }
-    BanlanPage("新建小斑点", onBack = if (saving) null else onBack, fixedTitle = true) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("名字", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it.take(32) },
-                    placeholder = { Text("比如：左手背的小星星") },
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "小斑点名字" },
-                    singleLine = true, enabled = !saving,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                )
-            }
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("部位", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("手背", "前臂", "面部", "其他").forEach { option ->
-                        FilterChip(selected = site == option, enabled = !saving,
-                            onClick = { site = option }, label = { Text(option) })
-                    }
-                }
-                OutlinedButton(onClick = { focus.clearFocus(); showBodyMap = true }, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("身体图选部位") }
-                if (site.isNotBlank()) Text("已选部位：${if (site == "其他") customSite.ifBlank { "其他" } else site}", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (site == "其他") item {
-            OutlinedTextField(value = customSite, onValueChange = { customSite = it.take(32) },
-                label = { Text("自定义部位") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        }
-        if (failed) item { Text("没有保存成功，稍后再试。", color = MaterialTheme.colorScheme.error) }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!valid) Text(when {
-                    name.isBlank() && resolvedSite.isBlank() -> "请填写名字并选择部位"
-                    name.isBlank() -> "还需要填写名字"
-                    else -> "还需要选择部位"
-                }, style = MaterialTheme.typography.bodySmall)
-                Button(onClick = submit, enabled = valid && !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(if (saving) "正在保存…" else "保存并拍一拍")
-                }
-            }
-        }
-    }
-    if (showBodyMap) BanlanBodyMapSheet(resolvedSite, onDismiss = { showBodyMap = false }) { selected ->
-        if (selected.startsWith("其他 · ")) { site = "其他"; customSite = selected.removePrefix("其他 · ") }
-        else { site = selected; customSite = "" }
-        showBodyMap = false
+        Box(Modifier.weight(1f)) { CameraSourceTabs(false, enabled, onSpectrum) }
+        TextButton(onClick = onPick, enabled = enabled) { Text("切换部位") }
     }
 }
 
@@ -438,7 +340,7 @@ internal fun BanlanCapturePreparation(onDismiss: (() -> Unit)? = null) {
                     Text("×", style = MaterialTheme.typography.titleLarge)
                 }
             }
-            Text("把小贴放在小斑点旁边，等检查项都亮绿灯再拍。每次尽量用相近的光线和姿势。",
+            Text("尽量保持相近的光线、距离和角度。用手机测量时，把小贴放在旁边，等检查项都亮绿灯再拍。",
                 Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -449,11 +351,11 @@ internal fun BanlanSaved(
     spot: Lesion?, record: CaptureRecord?, loading: Boolean, onBack: () -> Unit,
     onHome: () -> Unit,
     onRetake: (replacePhoto: Boolean) -> Unit, onFootprints: () -> Unit,
-    onExportForDoctor: () -> Unit, exportEnabled: Boolean,
+    onExportForDoctor: () -> Unit, exportEnabled: Boolean, onSupplement: (() -> Unit)? = null,
 ) {
     val spotLabel = spot?.let { "${it.note.ifBlank { it.bodySite }} · ${it.bodySite}" }
     val measured = record?.isBanlanMeasured() == true
-    val replacePhoto = record != null && !record.isStandardClinicCapture()
+    val replacePhoto = record != null && !record.hasSpectrum && !record.isStandardClinicCapture()
     val needsCare = remember(record?.metadataJson) { record?.let(::banlanRecordTags).orEmpty().any { it in BANLAN_FEELINGS } }
     val savedReason = remember(record) { record?.banlanRecordedAppearanceReason() }
     val legacyIssue by produceState<BanlanAppearanceReason?>(null, record?.imagePath, savedReason, measured) {
@@ -477,11 +379,25 @@ internal fun BanlanSaved(
             loading -> item { BanlanLoading() }
             record == null -> item { Text("找不到这次拍摄。") }
             else -> {
-                item { Text(record.banlanSourceLabel(), style = MaterialTheme.typography.bodySmall) }
                 item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(26.dp).background(BanlanMint.copy(alpha = .4f), CircleShape),
+                            contentAlignment = Alignment.Center) { AppGlyph(Glyph.CHECK, Modifier.size(16.dp)) }
+                        Column(Modifier.weight(1f)) {
+                            Text("已保存在本机", style = MaterialTheme.typography.titleSmall)
+                            Text("${banlanDate(record.capturedAt)} · ${record.banlanSourceLabel()}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = onFootprints) { Text("足迹 ›") }
+                    }
+                }
+                if (onSupplement != null && !record.hasSpectrum && record.source in setOf("CAMERA_LIVE", "CAMERA")) item {
+                    OutlinedButton(onClick = onSupplement, modifier = Modifier.fillMaxWidth()) { Text("为这次拍摄补充光谱") }
+                }
+                if (!record.spectralOnly) item {
                     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("已保存在这台手机", style = MaterialTheme.typography.titleMedium)
                             BanlanCaptureSummary(record, showCareSuggestion = false)
                             if (!measured) Text(
                                 (savedReason ?: legacyIssue ?: BanlanAppearanceReason.UNAVAILABLE).guidance,
@@ -497,7 +413,8 @@ internal fun BanlanSaved(
                         }
                     }
                 }
-                item { BanlanPhotoPreview(record.imagePath, "这次拍摄的照片") }
+                if (!record.spectralOnly) item { BanlanPhotoPreview(record.imagePath, "这次拍摄的照片") }
+                if (record.hasSpectrum) item { SavedSpectrum(record) }
                 if (measured) item {
                     var details by rememberSaveable(record.id) { mutableStateOf(false) }
                     TextButton(onClick = { details = !details }) { Text(if (details) "收起测量详情" else "测量详情") }
@@ -510,7 +427,6 @@ internal fun BanlanSaved(
                 }
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        TextButton(onClick = onFootprints) { Text("查看足迹") }
                         TextButton(onClick = onHome) { Text("回首页") }
                     }
                 }
@@ -539,6 +455,10 @@ private fun CaptureRecord.banlanRecordedAppearanceReason(): BanlanAppearanceReas
 
 @Composable
 internal fun BanlanCaptureSummary(record: CaptureRecord, showCareSuggestion: Boolean = true) {
+    if (record.spectralOnly) {
+        Text("光谱拍摄 · ${record.banlanDetails()?.get("spectralBands")?.asInt} 个波段")
+        return
+    }
     val analysis = record.analysis?.takeIf { record.isBanlanMeasured() }
     val labels = remember(record.metadataJson) { banlanRecordTags(record) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -8,6 +8,8 @@
     <!-- 内置摄像头为可选硬件：无镜头设备仍可导入相册图片、分析和浏览病例。 -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- MateSpec 光谱相机通过 USB OTG 接入；无 USB Host 的手机仍可使用斑斓其他功能。 -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <application
         android:name=".VitiligoApplication"

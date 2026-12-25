@@ -21,9 +21,9 @@ import com.example.vitiligo.algorithms.ContourGeometry
 import com.example.vitiligo.algorithms.SegmentationRequest
 import com.example.vitiligo.algorithms.rgbToLab
 import com.example.vitiligo.algorithms.stickerExclusion
-import com.example.vitiligo.data.local.V1_STICKER_MARKER_ID
 import com.example.vitiligo.data.local.isVerifiedV1Sticker
 import com.example.vitiligo.domain.model.AnalysisResult
+import com.example.vitiligo.domain.model.CLINIC_STICKER_ID
 import com.example.vitiligo.domain.model.CalibrationInfo
 import com.example.vitiligo.domain.model.ImagePoint
 import com.example.vitiligo.domain.model.LesionAnnotation
@@ -433,7 +433,7 @@ private fun rememberReviewInspection(image: Bitmap?, openCvReady: Boolean, refer
                 } catch (_: Exception) { null }
             } else null
             val calibration = marker?.takeIf { it.detected }?.let { sticker ->
-                CalibrationInfo(V1_STICKER_MARKER_ID, MarkerDetectionResult.MARKER_EDGE_MM, requireNotNull(sticker.pixelsPerMm),
+                CalibrationInfo(CLINIC_STICKER_ID, MarkerDetectionResult.MARKER_EDGE_MM, requireNotNull(sticker.pixelsPerMm),
                     sticker.swatchRgb.map(::rgbToLab), quality?.score ?: 0.0, sticker.swatchRgb, sticker.colorCorrection)
             }?.takeIf(CalibrationInfo::isVerifiedV1Sticker)
             ReviewInspection(marker, calibration,

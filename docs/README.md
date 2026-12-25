@@ -2,6 +2,8 @@
 
 - [斑斓使用说明](banlan-user-guide.md) — 手机用户的入口、拍摄、足迹、对比、提醒和数据管理。
 - [Android 架构与共享实现](../app/README.md) — 两版入口、代码职责与复用关系。
+- [光谱相机](../app/README.md#光谱相机) — 本机依赖、USB 连接、光谱保存与真机联调。
+- [v1.19 合成图测量基线](banlan-v1.19-validation.md) — 历史误差、重复性与验收范围。
 - [图像算法](algorithms-guide.md) — 标定、颜色差、轮廓、对齐与替换方式。
 - [本地数据格式](v1-data-format.md) — 存储位置、结果来源和版本兼容。
 - [原随访版后端联调](backend-app-integration.md) — 已接入的账号和网络接口。

@@ -132,7 +132,7 @@ class CaptureDraftService(
 
     private suspend fun replacementTarget(id: String, lesionId: String): CaptureEntity {
         val prior = requireNotNull(database.captures().get(id)) { "原记录已删除" }
-        require(prior.lesionId == lesionId && !prior.toDomain().isStandardClinicCapture()) { "原记录已变更，不能替换" }
+        require(prior.lesionId == lesionId && prior.assetKind !in setOf("MSI", "PHONE_MSI") && !prior.toDomain().isStandardClinicCapture()) { "原记录已变更，不能替换" }
         return prior
     }
 

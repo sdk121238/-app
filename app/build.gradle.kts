@@ -1,10 +1,12 @@
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.nio.file.Files
+import java.util.zip.ZipFile
 import com.android.build.api.artifact.SingleArtifact
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-val banlanVersionName = "1.21.1"
-val banlanVersionCode = 34
+val banlanVersionName = "1.31.0"
+val banlanVersionCode = 48
 
 plugins {
     // Android 应用、Kotlin/Compose 编译与 Room 注解处理器。
@@ -45,6 +47,9 @@ android {
             buildConfigField("boolean", "BANLAN", "true")
         }
     }
+    // MateSpec 资源只进入斑斓变体，避免给普通随访版增加 DEX 与原生库体积。
+    sourceSets.getByName("banlanDebug").assets.srcDir(layout.buildDirectory.dir("generated/matespec/assets"))
+    sourceSets.getByName("banlanDebug").jniLibs.srcDir(layout.buildDirectory.dir("generated/matespec/jniLibs"))
     if (providers.gradleProperty("banlanTest").orNull == "true") testBuildType = "banlanDebug"
 
     packaging {
@@ -55,7 +60,50 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+// 从根目录的原 APK 取出 SDK DEX 与 ARM64 动态库，不复制厂商反编译源码。
+val extractMateSpecRuntime = tasks.register("extractMateSpecRuntime") {
+    val mateSpecApk = rootProject.file("MateSpecThumb-release.apk")
+    val generatedRoot = layout.buildDirectory.dir("generated/matespec")
+    inputs.file(mateSpecApk)
+    outputs.dir(generatedRoot)
+    doLast {
+        check(mateSpecApk.isFile) { "缺少项目根目录 MateSpecThumb-release.apk，无法构建光谱相机版本" }
+        val root = generatedRoot.get().asFile
+        root.deleteRecursively()
+        val assetDex = root.resolve("assets/matespec/dex").apply { mkdirs() }
+        val jniRoot = root.resolve("jniLibs/arm64-v8a").apply { mkdirs() }
+        ZipFile(mateSpecApk).use { zip ->
+            val dexEntries = zip.entries().asSequence()
+                .filter { it.name.matches(Regex("classes(\\d*)?\\.dex")) }
+                .sortedBy { it.name }
+                .toList()
+            check(dexEntries.isNotEmpty()) { "MateSpec APK 中未找到 DEX" }
+            dexEntries.forEach { entry ->
+                zip.getInputStream(entry).use { input -> assetDex.resolve(entry.name).outputStream().use { output -> input.copyTo(output) } }
+            }
+            // OpenCV 已提供 libc++_shared.so，避免将第二份同名库交给打包器。
+            val nativeEntries = zip.entries().asSequence()
+                .filter { it.name.startsWith("lib/arm64-v8a/") && it.name.endsWith(".so") && !it.name.endsWith("libc++_shared.so") }
+                .toList()
+            check(nativeEntries.any { it.name.endsWith("libmatespecthumb_sdk.so") }) { "MateSpec APK 缺少光谱相机核心原生库" }
+            nativeEntries.forEach { entry ->
+                val destination = jniRoot.resolve(entry.name.substringAfterLast('/'))
+                zip.getInputStream(entry).use { input -> destination.outputStream().use { output -> input.copyTo(output) } }
+            }
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "mergeBanlanDebugAssets" || name == "mergeBanlanDebugJniLibFolders") {
+        dependsOn(extractMateSpecRuntime)
+    }
 }
 
 dependencies {

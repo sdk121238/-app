@@ -119,7 +119,7 @@ class CaptureSessionViewModel(private val app: VitiligoApplication, private val 
                 require(draftId == null || draft != null || replacesCaptureId != null) { "草稿已完成或已删除" }
                 require(draft == null || draft.lesionId == lesionId) { "草稿不属于当前病灶" }
                 replacementTargetId = draft?.replacesCaptureId ?: replacesCaptureId
-                val history = workspace.captures.observeForLesion(lesionId).first().filter { it.id != replacementTargetId }
+                val history = workspace.captures.observeForLesion(lesionId).first().filter { it.id != replacementTargetId && it.source != "MATESPEC" }
                 val reference = withContext(Dispatchers.IO) {
                     val available = history.filter { File(it.imagePath).isFile }
                     val preferred = when {

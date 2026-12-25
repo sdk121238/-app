@@ -1,5 +1,7 @@
 package com.example.vitiligo.presentation.banlan
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,7 +74,6 @@ import com.example.vitiligo.presentation.components.Glyph
 import androidx.compose.material3.HorizontalDivider
 import com.example.vitiligo.domain.model.CaptureRecord
 import com.example.vitiligo.domain.model.Lesion
-import com.example.vitiligo.domain.model.isStandardClinicCapture
 import com.example.vitiligo.presentation.TrendChart
 import com.example.vitiligo.presentation.compatibleMeasurementRecords
 import com.example.vitiligo.presentation.HistoricalAlignmentPanel
@@ -157,7 +157,7 @@ internal fun BanlanSpotDetail(
         }
         val count = history.orEmpty().size
         val measuredCount = history.orEmpty().count { it.isBanlanMeasured() }
-        item { Text("拍过 $count 次 · 已测量 $measuredCount 次", style = MaterialTheme.typography.bodySmall) }
+        item { Text("拍过 $count 次 · 已测量 $measuredCount 次 · 含光谱 ${history.orEmpty().count { it.hasSpectrum }} 次", style = MaterialTheme.typography.bodySmall) }
         item { BanlanSpotEntry("足迹", Glyph.DOCUMENT, "$count 张", onFootprints) }
         item { BanlanSpotEntry("对一对", Glyph.TARGET, if (measured >= 2) "可对比 $measured 张" else "需要 2 张已测量照片", onCompare) }
         item { BanlanSpotEntry("变化曲线", Glyph.CHART, "$measured 条可比较的测量", onTrend) }
@@ -200,7 +200,7 @@ internal fun BanlanSpotDetail(
         onDismissRequest = { if (!deleting) confirmDelete = false },
         title = { Text("删除这个小斑点？") },
         text = { Text(if (deleteFailed) "删除未完成，请重试。"
-            else "将删除「${spot.note}」的照片、草稿、备注和提醒。删除后无法撤销。") },
+            else "将删除「${spot.note}」的照片、关联光谱原始文件、草稿、备注和提醒。删除后无法撤销。") },
         dismissButton = { TextButton(enabled = !deleting, onClick = { confirmDelete = false }) { Text("取消") } },
         confirmButton = {
             TextButton(enabled = !deleting, onClick = {
@@ -258,7 +258,7 @@ internal fun BanlanFootprintWall(
     }) {
         if (spot != null) {
             item {
-                Text("${history.orEmpty().size} 张照片 · $measuredCount 张已测量", style = MaterialTheme.typography.bodyMedium,
+                Text("${history.orEmpty().size} 次拍摄 · $measuredCount 次已测量 · ${history.orEmpty().count { it.hasSpectrum }} 次含光谱", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (filter == BanlanPhotoFilter.ALL) history?.firstOrNull()?.let { latest ->
@@ -276,7 +276,7 @@ internal fun BanlanFootprintWall(
                 Column {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("拍摄记录", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         BanlanPhotoFilter.entries.forEach { option ->
                             FilterChip(selected = filter == option, onClick = { filter = option }, label = { Text(option.label) })
                         }
@@ -289,7 +289,7 @@ internal fun BanlanFootprintWall(
             records == null -> item { BanlanLoading() }
             spot == null -> item { Text("找不到这个小斑点。") }
             history.isNullOrEmpty() -> item { Text("第一张照片会收在这里。") }
-            days.isEmpty() -> item { Text("这里还没有${filter.label}的照片，试试切回全部。") }
+            days.isEmpty() -> item { Text("这里还没有${filter.label}的记录，试试切回全部。") }
             else -> days.forEach { day ->
                 item(key = "day-${day.date}") {
                     Text("${day.date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy 年 M 月 d 日"))} · ${day.records.size} 张",
@@ -314,7 +314,7 @@ private fun BanlanFootprintFeature(record: CaptureRecord, onOpen: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (area != null) "平面大小" else "只记下样子", style = MaterialTheme.typography.titleSmall)
+                    Text(if (area != null && !record.hasSpectrum) "平面大小" else record.recordLabel(), style = MaterialTheme.typography.titleSmall)
                     Text(banlanDate(record.capturedAt), style = MaterialTheme.typography.bodySmall)
                 }
                 if (area != null) Text("约 ${banlanArea(area)}", style = MaterialTheme.typography.headlineMedium, color = BanlanGold)
@@ -333,7 +333,7 @@ private fun BanlanFootprintTile(record: CaptureRecord, zone: java.time.ZoneId, o
             Text(java.time.Instant.ofEpochMilli(record.capturedAt).atZone(zone)
                 .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), style = MaterialTheme.typography.labelLarge)
             val area = record.analysis?.areaMm2?.takeIf { record.isBanlanMeasured() }
-            Text(if (area != null) "已测量 · 约 ${banlanArea(area)}" else "只记下样子",
+            Text(if (area != null) "${record.recordLabel()} · 约 ${banlanArea(area)}" else record.recordLabel(),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             record.banlanMetadata().stringValue("banlanTag")?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

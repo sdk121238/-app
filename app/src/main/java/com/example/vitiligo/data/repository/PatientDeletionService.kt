@@ -11,6 +11,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+/** 在线和离线工作区共用的删除接口，返回未能清理的照片数量。 */
+fun interface PatientDeletion {
+    suspend fun delete(patientId: String): Int
+}
+
 class PatientDeletionService(private val database: VitiligoDatabase, private val capturesDirectory: File,
     private val actorId: String = "offline") : PatientDeletion {
     /** 返回未能清除的照片数；数据库失败会抛出异常，事务自动回滚，照片不会提前删除。 */

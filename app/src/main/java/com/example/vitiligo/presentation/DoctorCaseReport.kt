@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.vitiligo.VitiligoApplication
 import com.example.vitiligo.data.sync.PatientWorkspace
 import com.example.vitiligo.domain.model.CaptureRecord
+import com.example.vitiligo.presentation.banlan.recordLabel
 import com.example.vitiligo.presentation.banlan.isBanlanMeasured
 import com.example.vitiligo.presentation.banlan.isBanlanTestRecord
 import com.example.vitiligo.presentation.banlan.banlanMeasurementChange
@@ -137,7 +138,7 @@ internal fun writeDoctorCasePdf(
             canvas.drawLine(40f, 146f, 555f, 146f, rule)
             canvas.reportText(text, if (consumer) "大小变化（平面估算，cm²）" else "标准采集面积趋势", 40f, 177f, 17f)
             if (areas.isEmpty()) {
-                canvas.reportText(text, if (consumer) "暂时只有外观记录，可回看照片。" else "暂无符合标准的测量数据。", 40f, 207f, 12f)
+                canvas.reportText(text, if (consumer) "暂无符合条件的面积测量。" else "暂无符合标准的测量数据。", 40f, 207f, 12f)
             } else {
                 val latest = areas.last().second
                 val change = if (consumer) measurementRecords.getOrNull(measurementRecords.lastIndex - 1)?.let { prior ->
@@ -239,7 +240,7 @@ private fun drawReportPhoto(
         canvas.drawBitmap(photo, null, RectF(x, y, x + width, y + height), Paint(Paint.FILTER_BITMAP_FLAG))
     }
     canvas.reportText(text, dateFormat.format(Instant.ofEpochMilli(record.capturedAt)), left, 724f, 11f)
-    val area = record.standardClinicArea()?.takeIf { !consumer || record.isBanlanMeasured() }?.let { if (consumer) "大小（平面，约 ${formatClinicArea(it)}）" else "标准面积：${formatClinicArea(it)}" } ?: if (consumer) "只记下样子" else "原图记录"
+    val area = record.standardClinicArea()?.takeIf { !consumer || record.isBanlanMeasured() }?.let { if (consumer) "大小（平面，约 ${formatClinicArea(it)}）" else "标准面积：${formatClinicArea(it)}" } ?: if (consumer) record.recordLabel() else "原图记录"
     canvas.reportText(text, area, left, 744f, 11f)
 }
 
@@ -279,7 +280,7 @@ private fun appendConsumerRecordPages(
                 canvas.drawBitmap(photo, null, RectF(left, 110f, left + width, 110f + height), Paint(Paint.FILTER_BITMAP_FLAG))
             }
             val area = record.standardClinicArea().takeIf { record.isBanlanMeasured() }
-            canvas.reportText(text, if (area == null) "只记下样子" else "已测量 · 大小（平面，约 ${formatClinicArea(area)}）", 40f, 588f, 14f)
+            canvas.reportText(text, if (area == null) record.recordLabel() else "已测量 · 大小（平面，约 ${formatClinicArea(area)}）", 40f, 588f, 14f)
             record.analysis?.colorDifference?.takeIf { area != null && it.isFinite() }?.let {
                 canvas.reportText(text, "ΔE*ab：${"%.2f".format(it)}（无量纲）", 40f, 618f, 12f)
             }

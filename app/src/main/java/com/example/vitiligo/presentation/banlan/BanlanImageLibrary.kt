@@ -10,12 +10,14 @@ import java.time.ZoneId
 
 /** 图库只按已保存的测量依据分组，不能把旧版无标记的算法结果当成标准测量。 */
 internal enum class BanlanPhotoFilter(val label: String) {
-    ALL("全部"), MEASURED("已测量"), APPEARANCE("只记样子");
+    ALL("全部"), MEASURED("已测量"), APPEARANCE("只记样子"), SPECTRAL("光谱"), JOINT("联合");
 
     fun accepts(record: CaptureRecord): Boolean = when (this) {
         ALL -> true
         MEASURED -> record.isBanlanMeasured()
-        APPEARANCE -> !record.isBanlanMeasured()
+        APPEARANCE -> !record.hasSpectrum && !record.isBanlanMeasured()
+        SPECTRAL -> record.hasSpectrum
+        JOINT -> record.hasSpectrum && !record.spectralOnly
     }
 }
 
@@ -43,6 +45,8 @@ internal fun CaptureRecord.banlanDetails(): JsonObject? =
     runCatching { JsonParser.parseString(metadataJson).asJsonObject }.getOrNull()
 
 internal fun CaptureRecord.banlanSourceLabel(): String {
+    if (spectralOnly) return "光谱相机 · 单波段灰度预览"
+    if (hasSpectrum) return "联合拍摄 · 手机照片与光谱"
     val origin = when (source) {
         "CAMERA_LIVE" -> "相机实拍"
         "ALBUM_IMPORT", "GALLERY" -> "相册导入"

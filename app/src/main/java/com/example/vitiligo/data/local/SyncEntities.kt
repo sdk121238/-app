@@ -83,14 +83,6 @@ private const val SYNC_SUMMARY = """
     @Query("SELECT * FROM lesions")
     fun observeQueueLesions(): Flow<List<LesionEntity>>
 
-    @Query("""
-        SELECT (SELECT COUNT(*) FROM captures c
-                LEFT JOIN upload_tasks u ON u.id = 'upload-' || c.id
-                WHERE c.syncStatus = 'FAILED' OR u.status = 'FAILED')
-             + (SELECT COUNT(*) FROM sync_values WHERE `key` = 'sync-attention' OR `key` LIKE 'conflict:%')
-    """)
-    fun observeSyncAttentionCount(): Flow<Int>
-
     @Query(SYNC_SUMMARY)
     fun observeSyncSummary(): Flow<SyncSummary>
 

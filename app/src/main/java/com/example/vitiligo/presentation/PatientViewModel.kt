@@ -60,9 +60,6 @@ class PatientViewModel(
     private var pendingPatient: Patient? = null
     private var pendingIsEdit = false
 
-    /** 保留旧接口；创建工作属于 ViewModel，而非可能在旋转时销毁的 Composable。 */
-    fun addPatient(name: String) = createPatient(name)
-
     /** 校验并保存新建或编辑的患者资料，保留失败重试所需的患者标识。 */
     fun createPatient(name: String, phoneNumber: String? = null, gender: String? = null,
         birthYearMonth: String? = null, attendingDoctorId: String? = null, existing: Patient? = null,

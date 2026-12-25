@@ -54,9 +54,9 @@ import com.example.vitiligo.algorithms.ContourGeometry
 import com.example.vitiligo.algorithms.rgbToLab
 import com.example.vitiligo.algorithms.stickerExclusion
 import com.example.vitiligo.data.local.CaptureDraftEntity
-import com.example.vitiligo.data.local.V1_STICKER_MARKER_ID
 import com.example.vitiligo.data.local.isVerifiedV1Sticker
 import com.example.vitiligo.domain.model.AnalysisResult
+import com.example.vitiligo.domain.model.CLINIC_STICKER_ID
 import com.example.vitiligo.domain.model.CalibrationInfo
 import com.example.vitiligo.domain.model.ImagePoint
 import com.example.vitiligo.domain.model.LesionAnnotation
@@ -136,7 +136,7 @@ internal fun BanlanReviewScreen(
         mutableStateOf<BanlanMeasurement?>(null)
     }
     LaunchedEffect(image, verified, roi, reference, needsAnalysis, editor.confirmed) {
-        if (needsAnalysis && image != null && verified != null) {
+        if (needsAnalysis && image != null) {
             outcome = if (editor.confirmed && roi != null) {
                 withContext(Dispatchers.Default) { measureBanlanRoi(image, roi, reference, verified, algorithms) }
             } else BanlanMeasurement.Appearance
@@ -189,7 +189,7 @@ internal fun BanlanReviewScreen(
         message = null
         val measurement = outcome as? BanlanMeasurement.Valid
         try {
-            if (needsAnalysis && verified != null && measurement != null && roi != null) {
+            if (needsAnalysis && measurement != null && roi != null) {
                 val annotation = LesionAnnotation(measurement.points, image.width, image.height, measurement.segmentVersion, editor.edited)
                 onSaveMeasurement(verified.calibration, measurement.analysis, annotation, selectedTags.takeIf { it.isNotEmpty() }?.joinToString("、") { it.label })
             } else {
@@ -309,7 +309,7 @@ internal fun BanlanReviewScreen(
                 if (tags.any { it.feeling }) BanlanCareSuggestion()
                 Button(
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !working && image != null && !checkingPhoto && (!needsAnalysis || outcome != null),
+                    enabled = !working && !checkingPhoto && (!needsAnalysis || outcome != null),
                     onClick = ::finish,
                 ) { Text("完成") }
             }
@@ -332,7 +332,7 @@ internal fun inspectBanlanPhoto(image: Bitmap, algorithms: AlgorithmModules): Ba
         val scale = marker.pixelsPerMm ?: return BanlanInspection.NoSticker
         if (!marker.detected) return BanlanInspection.NoSticker
         val calibration = CalibrationInfo(
-            V1_STICKER_MARKER_ID, MarkerDetectionResult.MARKER_EDGE_MM, scale,
+            CLINIC_STICKER_ID, MarkerDetectionResult.MARKER_EDGE_MM, scale,
             marker.swatchRgb.map(::rgbToLab), quality.score, marker.swatchRgb, marker.colorCorrection,
         )
         if (!calibration.isVerifiedV1Sticker()) return BanlanInspection.NoSticker

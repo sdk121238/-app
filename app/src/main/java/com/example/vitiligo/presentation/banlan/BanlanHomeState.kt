@@ -91,7 +91,8 @@ private fun recentBanlanChange(spot: Lesion, records: List<CaptureRecord>): Banl
 internal const val BANLAN_FIRST_MEASUREMENT_HINT = "放上小贴再拍一次，就能记录大小"
 
 internal fun banlanFirstGreeting(record: CaptureRecord): String =
-    if (record.isBanlanMeasured()) "已记录大小，下次可以再拍一张"
+    if (record.hasSpectrum) "第一组光谱已收进足迹"
+    else if (record.isBanlanMeasured()) "已记录大小，下次可以再拍一张"
     else BANLAN_FIRST_MEASUREMENT_HINT
 
 /** 忽略已移除的小斑点。没有拍过时，默认打开最近建立的小斑点。 */

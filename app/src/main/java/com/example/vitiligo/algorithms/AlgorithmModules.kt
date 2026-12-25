@@ -32,4 +32,7 @@ data class AlgorithmModules(
     val measurement: PolygonMeasurementAlgorithm = BasicPolygonMeasurement(lesion),
     val live: LiveAnalysisFactory = LiveAnalysisFactory { callback -> LiveCaptureAnalyzer(onReport = callback) },
     val lesionBox: LesionBoxAlgorithm = LocalContrastLesionBox,
+    val skinIndices: SkinIndexAlgorithm = RelativeSkinIndices,
+    val skinMaps: SkinMapAlgorithm = RelativeSkinMaps,
+    val woodLamp: WoodAlgorithm = WoodContrast,
 )

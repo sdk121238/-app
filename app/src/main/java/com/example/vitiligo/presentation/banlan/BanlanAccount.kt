@@ -6,6 +6,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
@@ -40,7 +43,6 @@ internal fun BanlanAccountPage(
     val consentPreferences = remember(app) { app.getSharedPreferences("banlan_consents", Context.MODE_PRIVATE) }
     var consent by remember { mutableStateOf(consentPreferences.getBoolean("algorithm_improvement", false)) }
     var pendingConsent by remember { mutableStateOf<Boolean?>(null) }
-    var exportDetailsExpanded by rememberSaveable(page) { mutableStateOf(false) }
     fun saveConsent(value: Boolean) {
         val history = org.json.JSONArray(consentPreferences.getString("history", "[]"))
         history.put(org.json.JSONObject().put("type", "algorithm_improvement").put("version", "1")
@@ -70,15 +72,8 @@ internal fun BanlanAccountPage(
             }
         }
     }
-    val title = when (page) { "me" -> "我的"; "profile" -> "个人资料"; "patch" -> "我的小贴"; "login" -> "登录以同步"; else -> "隐私与数据" }
-    BanlanPage(title, onBack = if (busy || page == "me") null else onBack, masthead = if (page == "me") {
-        {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                BanlanBrand()
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            }
-        }
-    } else null) {
+    val title = when (page) { "me" -> "我的"; "profile" -> "个人资料"; "patch" -> "我的小贴"; "login" -> "本机存储说明"; else -> "隐私与数据" }
+    BanlanPage(title, onBack = if (busy || page == "me") null else onBack) {
         when (page) {
             "profile" -> {
                 item { OutlinedTextField(nickname, { nickname = it.take(32) }, label = { Text("昵称") }, modifier = Modifier.fillMaxWidth()) }
@@ -98,23 +93,29 @@ internal fun BanlanAccountPage(
                 if (page == "me") {
                     item {
                         val name = prefs.getString("nickname", "我的斑斓").orEmpty().ifBlank { "我的斑斓" }
-                        Surface(color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-                            shape = MaterialTheme.shapes.large) {
-                            Row(Modifier.fillMaxWidth().clickable { onPage("profile") }.padding(horizontal = 18.dp, vertical = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Surface(Modifier.size(46.dp), shape = CircleShape, color = BanlanGold, contentColor = BanlanPlum) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(name.substring(0, name.offsetByCodePoints(0, 1)), style = MaterialTheme.typography.headlineSmall)
+                        Surface(color = BanlanPlum, contentColor = Color.White, shape = MaterialTheme.shapes.extraLarge) {
+                            Column(Modifier.fillMaxWidth().background(Brush.linearGradient(
+                                listOf(BanlanPlum, Color(0xFF633C4C)))).padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(Modifier.fillMaxWidth().clickable { onPage("profile") }.heightIn(min = 54.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Surface(Modifier.size(48.dp), shape = CircleShape, color = Color(0xFFEBD3AE), contentColor = BanlanPlum) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(name.substring(0, name.offsetByCodePoints(0, 1)), style = MaterialTheme.typography.titleLarge)
+                                        }
                                     }
+                                    Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                                    Text("编辑  ›", style = MaterialTheme.typography.labelLarge)
                                 }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(name, style = MaterialTheme.typography.titleLarge)
-                                    Text("未登录 · 本机模式")
-                                    Text("记录只保存在这台手机上，换手机后不会自动恢复。", style = MaterialTheme.typography.bodySmall)
-                                    TextButton(onClick = { onPage("login") }, contentPadding = PaddingValues(0.dp),
-                                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)) {
-                                        Text("登录以同步")
+                                HorizontalDivider(color = Color.White.copy(alpha = .2f))
+                                Row(Modifier.fillMaxWidth().clickable { onPage("login") }.heightIn(min = 48.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("仅保存在本机", style = MaterialTheme.typography.titleSmall)
+                                        Text("换机或卸载前，请先导出记录。", color = Color(0xFFF8EAE8),
+                                            style = MaterialTheme.typography.bodySmall)
                                     }
+                                    Text("说明  ›", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -123,8 +124,12 @@ internal fun BanlanAccountPage(
                         Column {
                             BanlanSettingsHeading("拍摄与回访")
                             BanlanSettingsRow("我的小贴", Glyph.TARGET) { onPage("patch") }
+                            BanlanSettingsRow("光谱设备管理", Glyph.USB, hint = "连接相机、关联旧记录或导出光谱") { onPage("spectral-camera") }
+                            SpectrumImportEntry { open ->
+                                BanlanSettingsRow("导入光谱看热力图", Glyph.DOCUMENT, hint = "HDR + BSQ · 支持近红外水分分析", onClick = open)
+                            }
                             BanlanSettingsRow("提醒设置", Glyph.BELL, onClick = onReminder)
-                            BanlanSettingsRow("拍照教程", Glyph.CAMERA, onClick = onTutorial)
+                            BanlanSettingsRow("拍摄指南", Glyph.CAMERA, onClick = onTutorial)
                         }
                     }
                 } else {
@@ -156,18 +161,7 @@ internal fun BanlanAccountPage(
                     }
                 }
                 item {
-                    Column {
-                        TextButton(onClick = { exportDetailsExpanded = !exportDetailsExpanded }) {
-                            Text(if (exportDetailsExpanded) "收起导出说明" else "了解导出内容")
-                        }
-                        if (exportDetailsExpanded) {
-                            Text(
-                                "导出包包含记录、草稿、备注、提醒设置和经过隐私处理的照片。照片会去掉定位和拍摄设备信息。" +
-                                    "面部照片只保留框选的部分和一点周边。如果没框选，或无法裁出局部，就只导出这张照片对应的记录。",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
+                    QuickHelp("导出包含哪些内容？", "包含记录、草稿、备注、提醒和经过隐私处理的照片。照片去掉定位与设备信息。面部照片仅保留框选附近区域，无法裁切时只导出文字记录。原始光谱和选区分析需从足迹或光谱设备管理单独导出 ZIP。")
                 }
                 if (page == "me") {
                     item {
@@ -185,7 +179,7 @@ internal fun BanlanAccountPage(
                             val ids = spots.map { it.id }.toSet()
                             val photos = db.captures().all().count { it.lesionId in ids }
                             val drafts = db.drafts().observeForPatient("banlan-local-owner").first().size
-                            "${spots.size} 个小斑点、$photos 条拍摄记录和 $drafts 份草稿"
+                            "${spots.size} 个小斑点、$photos 条拍摄记录、$drafts 份草稿和 ${app.spectralRoot.completedSpectra().size} 组光谱（含未关联）"
                         }
                         deleteCount = counts
                     }
@@ -203,16 +197,20 @@ internal fun BanlanAccountPage(
         confirmButton = { TextButton(onClick = { saveConsent(true); pendingConsent = null }) { Text("记录授权选择") } },
     )
     if (deleteCount != null) AlertDialog(onDismissRequest = { if (!busy) deleteCount = null },
-        title = { Text("删除全部本机记录？") }, text = { Text("将删除$deleteCount、对应照片、备注和提醒。删除后无法恢复，可先导出。") },
+        title = { Text("删除全部本机记录？") }, text = { Text("将删除$deleteCount、对应照片、备注、提醒和已存光谱校准。删除后无法恢复，可先导出。") },
         dismissButton = { TextButton(enabled = !busy, onClick = { deleteCount = null }) { Text("取消") } },
         confirmButton = { TextButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {
                 try {
-                    val remaining = workspace.patientDeletion.delete("banlan-local-owner")
+                    val remaining = workspace.patientDeletion.delete("banlan-local-owner") + withContext(Dispatchers.IO) {
+                        val cache = java.io.File(app.noBackupFilesDir, "spectral-reference")
+                        val failed = if (!cache.exists() || cache.deleteRecursively()) 0 else 1
+                        failed + app.spectralRoot.removeSpectra(app.spectralRoot.completedSpectra().map { it.name })
+                    }
                     notes.clear()
                     reminders.replaceLastCaptures(emptyMap())
-                    feedback = if (remaining == 0) "本机记录与照片已删除" else "记录已删除，$remaining 张照片未能删除，请重试清理应用数据"
+                    feedback = if (remaining == 0) "本机记录与照片已删除" else "记录已删除，$remaining 项文件未能删除，请重试清理应用数据"
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { feedback = "删除未完成，请重试" }
                 finally { busy = false; deleteCount = null }
@@ -222,12 +220,17 @@ internal fun BanlanAccountPage(
 
 /** 设置项使用统一列表行。 */
 @Composable
-private fun BanlanSettingsRow(label: String, glyph: Glyph, enabled: Boolean = true, onClick: () -> Unit) {
+private fun BanlanSettingsRow(label: String, glyph: Glyph, enabled: Boolean = true, hint: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(enabled = enabled, onClick = onClick)
         .padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        AppGlyph(glyph, Modifier.size(20.dp))
-        Text(label, Modifier.weight(1f))
+        Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.surfaceContainer, CircleShape),
+            contentAlignment = Alignment.Center) { AppGlyph(glyph, Modifier.size(19.dp)) }
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

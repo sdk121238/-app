@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- NBL MateSpec Thumb 048e:a333。避免响应其他 USB 外设。 -->
+    <usb-device vendor-id="1166" product-id="41779" />
+</resources>

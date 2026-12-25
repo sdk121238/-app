@@ -8,11 +8,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.vitiligo.domain.model.CaptureRecord
 import com.example.vitiligo.domain.model.Lesion
-import com.example.vitiligo.domain.model.isStandardClinicCapture
 import com.example.vitiligo.presentation.components.AppGlyph
 import com.example.vitiligo.presentation.components.Glyph
 import java.time.LocalDate
@@ -81,19 +78,20 @@ internal fun BanlanHome(
                             AppGlyph(Glyph.BELL, Modifier.semantics { contentDescription = "提醒设置" })
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        "皮肤手账", Modifier.padding(top = 12.dp).semantics { heading() },
-                        style = MaterialTheme.typography.displaySmall,
-                    )
-                    Text(
-                        today.format(DateTimeFormatter.ofPattern("M 月 d 日 · EEEE", Locale.SIMPLIFIED_CHINESE)),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("皮肤手账", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+                        Text(today.format(DateTimeFormatter.ofPattern("M 月 d 日 · EEEE", Locale.SIMPLIFIED_CHINESE)),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             if (state == null) {
                 item { Box(Modifier.padding(horizontal = 20.dp)) { BanlanLoading() } }
+                return@LazyColumn
+            }
+            if (state.highlight == BanlanHomeHighlight.Empty) {
+                item { FirstJournalCard(onCreateSpot) }
+                item { Box(Modifier.padding(horizontal = 22.dp)) { CameraChoices() } }
                 return@LazyColumn
             }
             item {
@@ -104,21 +102,12 @@ internal fun BanlanHome(
                     record = if (featured != null) featured.record else spot?.let { recordsBySpot[it.id]?.firstOrNull() },
                     onPick = onPick, onFootprints = onOpenFootprints, dueDates = reminderDueDates,
                     suggestedDate = today.plusDays(followUpDays), onSpotReminder = onSpotReminder, onSpotCapture = onSpotCapture,
-                    needsFirstMeasurement = recordsBySpot.isNotEmpty() &&
+                    needsFirstMeasurement = recordsBySpot.values.any { history -> history.any { !it.hasSpectrum } } &&
                         recordsBySpot.values.none { history -> history.any { it.isBanlanMeasured() } },
                 )
             }
-            when (val highlight = state.highlight) {
-                BanlanHomeHighlight.Empty -> item {
-                    OutlinedButton(
-                        onClick = onCreateSpot,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp).heightIn(min = 48.dp),
-                    ) { Text("新建第一个小斑点") }
-                }
-                is BanlanHomeHighlight.FeaturedSpot -> Unit
-                is BanlanHomeHighlight.Regular -> highlight.change?.let { change ->
-                    item { BanlanHomeChangeCard(change) { onFootprints(change.spot.id) } }
-                }
+            (state.highlight as? BanlanHomeHighlight.Regular)?.change?.let { change ->
+                item { BanlanHomeChangeCard(change) { onFootprints(change.spot.id) } }
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -150,7 +139,7 @@ internal fun BanlanHome(
                 }
             }
             if (showTipThisVisit && state.quickSpots.any { spot ->
-                    recordsBySpot[spot.id]?.firstOrNull()?.isBanlanMeasured() == false
+                    recordsBySpot[spot.id]?.firstOrNull()?.let { !it.hasSpectrum && !it.isBanlanMeasured() } == true
                 }) {
                 item {
                     LaunchedEffect(Unit) { onDismissAppearanceTip() }
@@ -162,7 +151,13 @@ internal fun BanlanHome(
                 }
             }
             item {
-                TextButton(onClick = onCaptureGuide, modifier = Modifier.padding(horizontal = 20.dp)) { Text("怎么拍得一样？") }
+                Row(Modifier.padding(horizontal = 22.dp).fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onCaptureGuide)
+                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AppGlyph(Glyph.CAMERA)
+                    Text("拍摄指南", Modifier.padding(start = 12.dp).weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Text("手机与光谱  ›", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
@@ -186,46 +181,58 @@ private fun BanlanHomeGreeting(
         is BanlanHomeHighlight.First -> banlanFirstGreeting(highlight.record)
         is BanlanHomeHighlight.Due -> if (needsFirstMeasurement) BANLAN_FIRST_MEASUREMENT_HINT
             else "好久没见你的小斑点啦，今天拍一拍？"
-        is BanlanHomeHighlight.Today -> if (highlight.record.isBanlanMeasured()) "今天的这一张已收进足迹"
+        is BanlanHomeHighlight.Today -> if (highlight.record.hasSpectrum) "今天的光谱已收进足迹"
+            else if (highlight.record.isBanlanMeasured()) "今天的这一张已收进足迹"
             else BANLAN_FIRST_MEASUREMENT_HINT
         is BanlanHomeHighlight.Regular -> if (needsFirstMeasurement) BANLAN_FIRST_MEASUREMENT_HINT
             else "今天想看看哪一块？"
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+        .clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceContainer)) {
         if (record != null && spot != null) {
-            Box(Modifier.fillMaxWidth().aspectRatio(1.75f).clip(MaterialTheme.shapes.large)
+            Box(Modifier.fillMaxWidth().aspectRatio(1.94f).heightIn(min = 126.dp)
                 .clickable(role = Role.Button) { onFootprints(spot.id) }) {
                 BanlanRecordThumbnail(record, Modifier.matchParentSize())
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0.25f to Color.Transparent, 1f to Color(0xEE26171D),
-                )))
-                Column(Modifier.align(Alignment.BottomStart).padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(spot.note.ifBlank { spot.bodySite }, color = Color.White, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
-                    Text("${banlanDate(record.capturedAt)} · ${if (record.isBanlanMeasured()) "已测量" else "只记下样子"}",
+                    0f to Color.Transparent, .65f to Color(0x8A26171D), 1f to Color(0xF526171D))))
+                Text(record.recordLabel(), Modifier.padding(12.dp).clip(MaterialTheme.shapes.medium)
+                    .background(Color(0xE6432731)).padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = Color.White, style = MaterialTheme.typography.labelMedium)
+                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                    Text(spot.note.ifBlank { spot.bodySite }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    Text("${spot.bodySite}   ·   ${banlanDate(record.capturedAt)}",
                         color = Color.White, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
-        Text(greeting, style = MaterialTheme.typography.titleMedium)
-        val capture = { if (spot != null) onSpotCapture(spot.id) else onPick() }
-        if (highlight is BanlanHomeHighlight.Today && highlight.record.isBanlanMeasured()) {
-            OutlinedButton(onClick = capture, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("拍下一张") }
-        } else {
-            BanlanButton(if (record != null) "拍下一张" else "拍一拍", capture)
-        }
-        if (spot != null) {
-            val next = dueDates[spot.id] ?: suggestedDate
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onSpotReminder(spot.id) },
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("下次回访", style = MaterialTheme.typography.titleSmall)
-                Text("${next.monthValue} 月 ${next.dayOfMonth} 日 ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (spot != null && record == null) Text("${spot.note} · ${spot.bodySite}", style = MaterialTheme.typography.titleLarge)
+            Text(greeting, style = MaterialTheme.typography.titleMedium)
+            val capture = { if (spot != null) onSpotCapture(spot.id) else onPick() }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val done = highlight is BanlanHomeHighlight.Today && (highlight.record.hasSpectrum || highlight.record.isBanlanMeasured())
+                if (done) OutlinedButton(onClick = capture, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text("拍下一张")
+                } else Button(onClick = capture, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(if (record == null) "拍一拍" else "拍下一张")
+                }
+                if (spot != null && record != null) BanlanSecondaryLink("查看足迹") { onFootprints(spot.id) }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (record != null) BanlanSecondaryLink("查看足迹") { onFootprints(spot.id) }
+            if (spot != null) {
+                val next = dueDates[spot.id] ?: suggestedDate
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onSpotReminder(spot.id) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    AppGlyph(Glyph.BELL, Modifier.size(18.dp))
+                    Text(if (spot.id in dueDates) "下次回访" else "建议回访", Modifier.weight(1f).padding(start = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("${next.monthValue} 月 ${next.dayOfMonth} 日  ›", style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
-        if (highlight == BanlanHomeHighlight.Empty) BanlanEmptyArt()
     }
 }
 
@@ -277,8 +284,7 @@ internal fun BanlanManageableSpotCard(
                         style = MaterialTheme.typography.titleSmall)
                     Text(when {
                         latest == null -> "还没拍过"
-                        latest.isBanlanMeasured() -> "已测量"
-                        else -> "只记下样子"
+                        else -> latest.recordLabel()
                     }, style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -304,10 +310,11 @@ internal fun BanlanManageableSpotCard(
                     }
                 }
                 Text(spot.bodySite, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val kind = latest?.let { if (it.isStandardClinicCapture()) "已测量 · " else "只记下样子 · " }.orEmpty()
-                Text(kind.removeSuffix(" · "), style = MaterialTheme.typography.bodySmall)
+                Text(latest?.recordLabel().orEmpty(), style = MaterialTheme.typography.bodySmall)
                 Text("拍过 ${records.size} 次 · 已测量 ${records.count { it.isBanlanMeasured() }} 次",
                     style = MaterialTheme.typography.bodySmall)
+                val spectra = records.count { it.hasSpectrum }
+                if (spectra > 0) Text("含光谱 $spectra 次", style = MaterialTheme.typography.labelMedium)
                 latest?.let { Text(banlanDate(it.capturedAt), style = MaterialTheme.typography.bodySmall) }
                 val pair = records.filter { it.isBanlanMeasured() }.take(2)
                 if (pair.size == 2) {
@@ -336,7 +343,7 @@ internal fun BanlanManageableSpotCard(
             modifier = Modifier.combinedClickable(onClick = { menuOpen = false; onCapture() }))
         ListItem(headlineContent = { Text("改名") }, leadingContent = { AppGlyph(Glyph.DOCUMENT) },
             modifier = Modifier.combinedClickable(onClick = { menuOpen = false; onRename() }))
-        if (latest?.isBanlanMeasured() == false) {
+        if (latest?.isBanlanMeasured() == false && !latest.hasSpectrum) {
             ListItem(headlineContent = { Text("只记下样子") },
                 supportingContent = { Text("只保存外观，不计算大小。") })
         }
@@ -345,17 +352,6 @@ internal fun BanlanManageableSpotCard(
             leadingContent = { AppGlyph(Glyph.SETTINGS) },
             modifier = Modifier.combinedClickable(enabled = reminderActive, onClick = { menuOpen = false; onPause() }))
         Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun BanlanEmptyArt() {
-    Canvas(Modifier.fillMaxWidth().height(84.dp)) {
-        val center = Offset(size.width / 2, size.height / 2)
-        drawCircle(BanlanGold.copy(alpha = 0.3f), 30.dp.toPx(), center)
-        drawCircle(BanlanOrange, 8.dp.toPx(), center + Offset(-30.dp.toPx(), -10.dp.toPx()))
-        drawCircle(BanlanMint, 12.dp.toPx(), center + Offset(30.dp.toPx(), 10.dp.toPx()))
-        drawCircle(BanlanPlum, 5.dp.toPx(), center)
     }
 }
 

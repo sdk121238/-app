@@ -18,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -38,7 +39,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
-private const val BANLAN_OWNER_ID = "banlan-local-owner"
+internal const val BANLAN_OWNER_ID = "banlan-local-owner"
 private const val BOUNDARIES_ACCEPTED = "boundaries_v1_accepted"
 private const val ONBOARDING_FINISHED = "onboarding_finished"
 private const val CAPTURE_ROUTE = "capture/{spotId}?draftId={draftId}&replacesCaptureId={replacesCaptureId}"
@@ -46,7 +47,7 @@ private const val RESULT_ROUTE = "saved/{spotId}/{captureId}"
 
 /** 斑斓的独立入口。消费版只读写本机工作区。 */
 @Composable
-fun BanlanApp(app: VitiligoApplication) {
+fun BanlanApp(app: VitiligoApplication, attachedCamera: Int? = null, consumeCamera: () -> Unit = {}) {
     val workspace = app.banlanWorkspace
     val preferences = remember(app) { app.getSharedPreferences("banlan_onboarding", Context.MODE_PRIVATE) }
     val nav = rememberNavController()
@@ -128,6 +129,17 @@ fun BanlanApp(app: VitiligoApplication) {
         else openCapture(spot.id)
     }
 
+    // 冷启动先走完首次使用说明。拍照、编辑和复核期间不强制切页。
+    val currentEntry by nav.currentBackStackEntryAsState()
+    LaunchedEffect(currentEntry, attachedCamera) {
+        if (attachedCamera == null) return@LaunchedEffect
+        when (currentEntry?.destination?.route) {
+            null, "start", "onboarding", CAPTURE_ROUTE, "supplement/{spotId}/{captureId}" -> Unit
+            "main" -> nav.navigate("account/spectral-camera") { launchSingleTop = true }
+            "account/{page}" -> if (currentEntry?.arguments?.getString("page") != "spectral-camera") consumeCamera()
+            else -> consumeCamera()
+        }
+    }
     BanlanTheme {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -181,7 +193,7 @@ fun BanlanApp(app: VitiligoApplication) {
                                 BanlanAccountPage("me", app, reminderStore, noteStore, back,
                                     onPage = { nav.navigate("account/$it") },
                                     onReminder = { nav.navigate("reminders") },
-                                    onTutorial = { nav.navigate("sticker-guide") },
+                                    onTutorial = { nav.navigate("capture-guide") },
                                     onAbout = { nav.navigate("about") })
                             },
                         )
@@ -222,7 +234,16 @@ fun BanlanApp(app: VitiligoApplication) {
                             },
                         )
                     }
-                    composable("capture-guide") { BanlanPage("怎么拍得一样？", onBack = back) { item { BanlanCapturePreparation() } } }
+                    composable("capture-guide") {
+                        BanlanPage("拍摄指南", onBack = back) {
+                            item { CameraChoices() }
+                            item { BanlanCapturePreparation() }
+                            item { androidx.compose.material3.OutlinedButton(onClick = { nav.navigate("sticker-guide") }) {
+                                androidx.compose.material3.Text("查看小贴摆放示意")
+                            } }
+                            item { QuickHelp("怎样查看光谱分析？", "在足迹里打开含光谱的记录，点选分析。先选想观察的位置，再点旁边光照相近的皮肤。") }
+                        }
+                    }
                     composable("new-spot") { entry ->
                         val id = rememberSaveable { UUID.randomUUID().toString() }
                         BanlanNewSpot(
@@ -242,30 +263,43 @@ fun BanlanApp(app: VitiligoApplication) {
                         navArgument("draftId") { type = NavType.StringType; nullable = true; defaultValue = null },
                         navArgument("replacesCaptureId") { type = NavType.StringType; nullable = true; defaultValue = null },
                     )) { entry ->
-                        val spotId = requireNotNull(entry.arguments?.getString("spotId"))
+                        val initialId = requireNotNull(entry.arguments?.getString("spotId"))
+                        var spotId by rememberSaveable(initialId) { mutableStateOf(initialId) }
                         val replacement = entry.arguments?.getString("replacesCaptureId")
-                        CaptureSessionScreen(
+                        val draft = entry.arguments?.getString("draftId")
+                        val canSwitch = replacement == null && draft == null
+                        var spectral by rememberSaveable(initialId) {
+                            val usb = app.getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
+                            mutableStateOf(canSwitch && preferences.getBoolean("lastSpectral", false) &&
+                                usb.deviceList.values.any { it.vendorId == 0x048e && it.productId == 0xa333 })
+                        }
+                        fun saved(id: String, fromPhone: Boolean) {
+                            if (nav.currentBackStackEntry != entry) return
+                            preferences.edit().putBoolean("lastSpectral", !fromPhone).apply()
+                            nav.navigate("saved/${Uri.encode(spotId)}/${Uri.encode(id)}") {
+                                popUpTo(CAPTURE_ROUTE) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                            if (fromPhone && draft == null) nav.currentBackStackEntry?.savedStateHandle?.set("newPhoto", true)
+                        }
+                        if (spectral) MateSpecCameraPage(
+                            onBack = back, spots = visibleSpots.orEmpty(), records = records.orEmpty(), spotId = spotId,
+                            attachedId = attachedCamera, consumeAttach = consumeCamera,
+                            onPhone = { spectral = false }, onSpot = { spotId = it },
+                            onLinked = { _, id -> saved(id, false) },
+                        ) else CaptureSessionScreen(
                             lesionId = spotId,
                             onBack = back,
-                            draftId = entry.arguments?.getString("draftId"),
-                            onSaved = { captureId ->
-                                if (nav.currentBackStackEntry == entry) {
-                                    nav.navigate("saved/${Uri.encode(spotId)}/${Uri.encode(captureId)}") {
-                                        popUpTo(CAPTURE_ROUTE) { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                }
-                            },
+                            draftId = draft,
+                            onSaved = { saved(it, true) },
                             banlanWorkspace = workspace,
                             replacesCaptureId = replacement,
-                            spotToolbar = if (replacement == null) { enabled ->
-                                BanlanCaptureSpotToolbar(
-                                    spots = visibleSpots.orEmpty(),
-                                    currentId = spotId,
-                                    enabled = enabled,
-                                    onSwitch = { openCapture(it, replace = CAPTURE_ROUTE) },
-                                    onPick = { nav.navigate("pick") { launchSingleTop = true } },
-                                )
+                            spotToolbar = if (canSwitch) { enabled ->
+                                LaunchedEffect(attachedCamera, enabled) {
+                                    if (attachedCamera != null && enabled && nav.currentBackStackEntry == entry) spectral = true
+                                }
+                                BanlanCaptureSpotToolbar(enabled, { spectral = true },
+                                    { nav.navigate("pick") { launchSingleTop = true } })
                             } else null,
                         )
                     }
@@ -273,6 +307,9 @@ fun BanlanApp(app: VitiligoApplication) {
                         val spotId = requireNotNull(entry.arguments?.getString("spotId"))
                         val captureId = requireNotNull(entry.arguments?.getString("captureId"))
                         BanlanSaved(
+                            onSupplement = if (entry.savedStateHandle.get<Boolean>("newPhoto") == true) {
+                                { nav.navigate("supplement/${Uri.encode(spotId)}/${Uri.encode(captureId)}") { launchSingleTop = true } }
+                            } else null,
                             spot = visibleSpots?.find { it.id == spotId },
                             record = records?.find { it.id == captureId && it.lesionId == spotId },
                             loading = records == null,
@@ -286,6 +323,18 @@ fun BanlanApp(app: VitiligoApplication) {
                             onExportForDoctor = { report.open(spotId) },
                             exportEnabled = report.enabled,
                         )
+                    }
+                    composable("supplement/{spotId}/{captureId}") { entry ->
+                        val spotId = requireNotNull(entry.arguments?.getString("spotId"))
+                        val phone = records?.find { it.id == entry.arguments?.getString("captureId") && it.lesionId == spotId }
+                        if (phone == null || phone.hasSpectrum) {
+                            if (records != null) LaunchedEffect(Unit) {
+                                if (nav.currentBackStackEntry == entry) back()
+                            }
+                        } else MateSpecCameraPage(onBack = back, spots = visibleSpots.orEmpty(),
+                            records = records.orEmpty(), spotId = spotId, phone = phone,
+                            attachedId = attachedCamera, consumeAttach = consumeCamera,
+                            onLinked = { _, _ -> if (nav.currentBackStackEntry == entry) back() })
                     }
                     composable("spot/{spotId}/{page}") { entry ->
                         val spotId = requireNotNull(entry.arguments?.getString("spotId"))
@@ -308,8 +357,8 @@ fun BanlanApp(app: VitiligoApplication) {
                                 drafts = drafts.filter { it.lesionId == spotId },
                                 onResumeDraft = { openCapture(spotId, it) },
                                 onDelete = {
-                                    val left = workspace.deleteBanlanSpot(spotId, noteStore)
-                                    if (left > 0) android.widget.Toast.makeText(app, "有 $left 张照片未能清除", android.widget.Toast.LENGTH_LONG).show()
+                                    val left = workspace.deleteBanlanSpot(spotId, noteStore, app.spectralRoot)
+                                    if (left > 0) android.widget.Toast.makeText(app, "有 $left 项文件未能清除", android.widget.Toast.LENGTH_LONG).show()
                                     back()
                                 },
                             )
@@ -333,7 +382,11 @@ fun BanlanApp(app: VitiligoApplication) {
                     }
                     composable("reminders") { BanlanReminderScreen(reminderStore, onBack = back) }
                     composable("account/{page}") { entry ->
-                        BanlanAccountPage(requireNotNull(entry.arguments?.getString("page")), app, reminderStore, noteStore, back)
+                        if (entry.arguments?.getString("page") == "spectral-camera") {
+                            MateSpecCameraPage(onBack = back, spots = visibleSpots.orEmpty(), records = records.orEmpty(),
+                                attachedId = attachedCamera, consumeAttach = consumeCamera,
+                                onLinked = { id, _ -> openSpot(id, "footprints") })
+                        } else BanlanAccountPage(requireNotNull(entry.arguments?.getString("page")), app, reminderStore, noteStore, back)
                     }
                     composable("sticker-guide") { CalibrationStickerScreen(onBack = back, consumer = true) }
                     composable("about") { BanlanAbout(onBack = back) }
@@ -371,20 +424,21 @@ private suspend fun PatientWorkspace.createBanlanSpot(id: String, rawName: Strin
 
 
 /** 先提交删除档案和关联记录，再清理已经没有引用的本机文件。 */
-private suspend fun PatientWorkspace.deleteBanlanSpot(id: String, notes: BanlanSpotNotes): Int = withContext(Dispatchers.IO) {
-    val paths = database.withTransaction {
+private suspend fun PatientWorkspace.deleteBanlanSpot(id: String, notes: BanlanSpotNotes, root: java.io.File): Int = withContext(Dispatchers.IO) {
+    val (paths, spectra) = database.withTransaction {
         require(database.lesions().get(id)?.patientId == BANLAN_OWNER_ID)
         val paths = (database.captures().imagePathsForSpot(id) + database.drafts().imagePathsForSpot(id)).distinct()
+        val names = database.captures().all().filter { it.lesionId == id }.mapNotNull { it.toDomain().spectralName }
         database.drafts().deleteForSpot(id)
         database.captures().deleteForSpot(id)
         database.lesions().delete(id)
         database.lesions().deleteOrdinal(id)
-        paths
+        paths to names
     }
     val failures = database.withTransaction {
         val retained = database.captures().imagePaths() + database.drafts().imagePaths()
         paths.count { !deleteUnreferencedCapturePhoto(directory, it, retained) }
     }
     notes.deleteSpot(id)
-    failures
+    failures + root.removeSpectra(spectra)
 }

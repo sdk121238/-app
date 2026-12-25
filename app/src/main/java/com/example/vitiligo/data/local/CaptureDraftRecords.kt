@@ -6,10 +6,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
-internal const val V1_STICKER_MARKER_ID = CLINIC_STICKER_ID
-
 internal fun CalibrationInfo.isVerifiedV1Sticker(): Boolean =
-    markerId == V1_STICKER_MARKER_ID && markerWidthMm == 20.0 &&
+    markerId == CLINIC_STICKER_ID && markerWidthMm == 20.0 &&
         pixelsPerMm.isFinite() && pixelsPerMm > 0.0 && swatchRgb.size == 3 &&
         swatchRgb.all { it.r in 0..255 && it.g in 0..255 && it.b in 0..255 } &&
         colorCorrection?.let {

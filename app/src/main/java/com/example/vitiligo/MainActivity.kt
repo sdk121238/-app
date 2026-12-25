@@ -25,14 +25,31 @@ import com.example.vitiligo.presentation.banlan.BanlanApp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var attachedCamera by mutableStateOf<Int?>(null)
+
+    /** 仅接受已实际枚举的目标设备。系统授权仍由 UsbManager 确认。 */
+    private fun acceptCamera(intent: android.content.Intent) {
+        if (!BuildConfig.BANLAN || intent.action != android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        @Suppress("DEPRECATION")
+        val usb = intent.getParcelableExtra<android.hardware.usb.UsbDevice>(android.hardware.usb.UsbManager.EXTRA_DEVICE) ?: return
+        val actual = (getSystemService(USB_SERVICE) as android.hardware.usb.UsbManager).deviceList[usb.deviceName] ?: return
+        if (actual.vendorId == 0x048e && actual.productId == 0xa333) attachedCamera = actual.deviceId
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        acceptCamera(intent)
+    }
+
     /** 设置系统栏与边到边布局，并挂载 Compose 应用入口。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) acceptCamera(intent)
         // 固定浅色背景配深色系统图标，Android 15 边到边布局也使用同一套安全区策略。
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE))
         setContent {
-            if (BuildConfig.BANLAN) BanlanApp(application as VitiligoApplication)
+            if (BuildConfig.BANLAN) BanlanApp(application as VitiligoApplication, attachedCamera) { attachedCamera = null }
             else VitiligoApp()
         }
     }
